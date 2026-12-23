@@ -1,0 +1,83 @@
+import XCTest
+@testable import EGovNotify
+
+/// Mọi dữ liệu trong tệp này đều bịa.
+final class LogicTests: XCTestCase {
+    private func doc(_ no: String, secret: Bool = false) -> Item {
+        var x = Item(); x.no = no; x.title = "Trích yếu \(no)"; x.issued = "01/01/2030"; x.secret = secret
+        return x
+    }
+
+    private func meeting(_ date: String, _ start: String, _ title: String = "Họp mẫu") -> Item {
+        var x = Item(); x.date = date; x.start = start; x.title = title
+        return x
+    }
+
+    private func date(_ s: String) -> Date { ISO8601DateFormatter().date(from: s)! }
+
+    func testFirstReadIsSilentThenOnlyNewItems() {
+        let now = date("2030-01-01T00:00:00Z")
+        let (first, none) = Snapshot.merge(old: nil, items: [doc("1"), doc("2")], kind: .docIn, now: now)
+        XCTAssertTrue(none.isEmpty)
+        XCTAssertFalse(first.isNew(doc("1"), .docIn, now: now))
+        let (second, fresh) = Snapshot.merge(old: first, items: [doc("3"), doc("1")], kind: .docIn, now: now)
+        XCTAssertEqual(fresh, [doc("3")])
+        XCTAssertTrue(second.isNew(doc("3"), .docIn, now: now))
+        XCTAssertTrue(Snapshot.merge(old: second, items: [doc("2"), doc("3")], kind: .docIn, now: now).fresh.isEmpty)
+    }
+
+    func testEmptyFirstReadStillCountsAsBaseline() {
+        let (first, _) = Snapshot.merge(old: nil, items: [], kind: .docIn, now: Date())
+        XCTAssertEqual(Snapshot.merge(old: first, items: [doc("1")], kind: .docIn, now: Date()).fresh.count, 1)
+    }
+
+    func testNotificationTexts() {
+        XCTAssertEqual(Notifier.texts(.docIn, (1...4).map { doc("\($0)") }).count, 4)
+        XCTAssertEqual(Notifier.texts(.docIn, (1...5).map { doc("\($0)") }).count, 1)
+        let normal = Notifier.texts(.docIn, [doc("9")])[0]
+        XCTAssertTrue(normal.title.contains("9") && normal.body.contains("Trích yếu 9"))
+        XCTAssertFalse(Notifier.texts(.docIn, [doc("9", secret: true)])[0].body.contains("Trích yếu"))
+    }
+
+    func testStartDateUsesVietnamTime() {
+        XCTAssertEqual(meeting("2030-01-02", "08:00").startDate, date("2030-01-02T01:00:00Z"))
+        XCTAssertNil(meeting("2030-01-02", "00000").startDate)
+        XCTAssertNil(meeting("", "08:00").startDate)
+    }
+
+    func testReminderPlan() {
+        let now = date("2030-01-02T00:45:00Z") // 07:45 giờ Việt Nam
+        let plan = Reminder.plan([meeting("2030-01-02", "09:00"), meeting("2030-01-02", "08:00"),
+                                  meeting("2030-01-02", "08:30"), meeting("2030-01-02", "08:30")], now: now)
+        XCTAssertEqual(plan.map(\.item.start), ["08:30", "09:00"])
+        let parts = plan[0].trigger.dateComponents
+        XCTAssertEqual([parts.hour, parts.minute], [8, 0])
+        XCTAssertEqual(parts.timeZone?.identifier, "Asia/Ho_Chi_Minh")
+        XCTAssertEqual(plan[0].trigger.nextTriggerDate(), date("2030-01-02T01:00:00Z"))
+
+        let many = (0..<60).map { meeting("2030-02-01", "10:00", "Họp \($0)") }
+        XCTAssertEqual(Reminder.plan(many, now: now).count, 50)
+        XCTAssertNotEqual(Reminder.plan([meeting("2030-02-01", "10:00")], now: now)[0].id,
+                          Reminder.plan([meeting("2030-02-01", "11:00")], now: now)[0].id)
+    }
+
+    func testSearchIgnoresAccents() {
+        var x = doc("12/VD"); x.title = "Đề nghị báo cáo"
+        XCTAssertTrue(x.matches("de nghi"))
+        XCTAssertTrue(x.matches("ĐỀ 12/vd"))
+        XCTAssertFalse(x.matches("quyet dinh"))
+        XCTAssertTrue(x.matches(" "))
+    }
+
+    func testStorageRoundTripProtectionAndBackup() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let storage = Storage(file: folder.appendingPathComponent("data.json"))
+        XCTAssertTrue(try storage.load().lists.isEmpty)
+        var data = SavedData()
+        data.lists["docIn"] = Snapshot(items: [doc("1")])
+        try storage.save(data)
+        XCTAssertEqual(try storage.load().lists["docIn"]?.items, [doc("1")])
+        XCTAssertEqual(try folder.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+    }
+}

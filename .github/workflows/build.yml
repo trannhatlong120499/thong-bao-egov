@@ -1,0 +1,70 @@
+name: Build
+on:
+  push:
+    paths-ignore: ["**.md"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  ipa:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen
+      - run: xcodegen generate
+      - name: Build Release
+        run: |
+          set -o pipefail
+          xcodebuild build -project EGovNotify.xcodeproj -scheme EGovNotify \
+            -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            2>&1 | tee build.log | grep -E 'error:|warning:|BUILD' || { tail -60 build.log; exit 1; }
+      - name: Package IPA
+        run: |
+          app=build/Build/Products/Release-iphoneos/EGovNotify.app
+          test -f "$app/reader.js"
+          plutil -p "$app/Info.plist"
+          plutil -extract BGTaskSchedulerPermittedIdentifiers.0 raw "$app/Info.plist" | grep -qx com.canhan.thongbaoegov.refresh
+          plutil -extract UIBackgroundModes.0 raw "$app/Info.plist" | grep -qx fetch
+          mkdir -p out/Payload
+          cp -R "$app" out/Payload/
+          cd out && zip -qry ThongBaoEGov.ipa Payload && ls -l ThongBaoEGov.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ThongBaoEGov-ipa
+          path: out/ThongBaoEGov.ipa
+          if-no-files-found: error
+
+  test:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen
+      - run: xcodegen generate
+      - name: Test
+        run: |
+          set -o pipefail
+          id=$(xcrun simctl list devices available -j | python3 -c "import json,sys; print([d['udid'] for v in json.load(sys.stdin)['devices'].values() for d in v if d['name'].startswith('iPhone')][-1])")
+          echo "SIM=$id" >> "$GITHUB_ENV"
+          xcodebuild test -project EGovNotify.xcodeproj -scheme EGovNotify \
+            -destination "id=$id" -derivedDataPath build CODE_SIGNING_ALLOWED=NO \
+            2>&1 | tee test.log | grep -E 'error:|warning:|Test Case|Executed|TEST' || { tail -60 test.log; exit 1; }
+      - name: Screenshots (dữ liệu bịa)
+        run: |
+          xcrun simctl bootstatus "$SIM" -b
+          xcrun simctl install "$SIM" build/Build/Products/Debug-iphonesimulator/EGovNotify.app
+          mkdir shots
+          for tab in docIn docOut meeting; do
+            xcrun simctl launch --terminate-running-process "$SIM" com.canhan.thongbaoegov -demo -tab $tab
+            sleep 6
+            xcrun simctl io "$SIM" screenshot shots/$tab.png
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: shots

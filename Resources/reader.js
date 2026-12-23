@@ -1,0 +1,77 @@
+// Hai hàm này chạy BÊN TRONG trang eGov và chỉ đọc nội dung đang hiển thị.
+// Không đọc cookie, mã xác thực hay mật khẩu; không mở hoặc xử lý văn bản.
+// Mỗi hàm phải tự chứa đủ mọi thứ vì Chrome chép nguyên hàm sang trang.
+
+function readDocs(path) {
+  if (location.pathname !== path) return { ready: false };
+  const txt = (e) => (e ? e.textContent.replace(/\s+/g, ' ').trim() : '');
+  const norm = (s) => s.normalize('NFC').toLowerCase();
+  for (const table of document.querySelectorAll('table')) {
+    const head = table.tHead && table.tHead.rows[0];
+    if (!head) continue;
+    const cols = [...head.cells].map((c) => norm(txt(c)));
+    const iTitle = cols.indexOf('trích yếu');
+    const iNo = cols.indexOf('số ký hiệu');
+    if (iTitle < 0 || iNo < 0) continue;
+    const at = (row, name) => {
+      const i = cols.indexOf(name);
+      return i < 0 ? '' : txt(row.cells[i]);
+    };
+    const items = [];
+    for (const body of table.tBodies) {
+      for (const row of body.rows) {
+        if (!txt(row.cells[iTitle]) && !txt(row.cells[iNo])) continue;
+        if (row.cells.length <= Math.max(iTitle, iNo)) continue;
+        const secrecy = norm(at(row, 'độ mật'));
+        const secret = secrecy !== '' && secrecy !== 'thường';
+        items.push({
+          no: at(row, 'số ký hiệu'),
+          title: secret ? '(Văn bản có độ mật, mở eGov để xem)' : at(row, 'trích yếu'),
+          secret,
+          issued: at(row, 'ngày ban hành'),
+          received: at(row, 'ngày nhận'),
+          urgency: at(row, 'cấp độ'),
+          from: at(row, 'cơ quan ban hành'),
+          kind: at(row, 'loại văn bản'),
+          signer: at(row, 'người ký'),
+        });
+      }
+    }
+    return { ready: true, items };
+  }
+  return { ready: false };
+}
+
+function readSchedule(path) {
+  if (location.pathname !== path) return { ready: false };
+  const root = document.querySelector('app-schedule-user');
+  if (!root) return { ready: false };
+  const txt = (e) => (e ? e.textContent.replace(/\s+/g, ' ').trim() : '');
+  const week = [...root.querySelectorAll('li.nav-item')].find((li) => /1 tuần/i.test(txt(li).normalize('NFC')));
+  if (week && !week.classList.contains('active-nav')) {
+    week.querySelector('a').click();
+    return { ready: false };
+  }
+  let date = '';
+  const items = [];
+  for (const el of root.querySelectorAll('h5, li.event-list')) {
+    if (el.tagName === 'H5') {
+      const m = txt(el).match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+      if (m) date = `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+      continue;
+    }
+    const ps = [...el.querySelectorAll('p')].map(txt);
+    const time = (ps[0] || '').match(/(\d{1,2}:\d{2})\s*-\s*(\d{1,2}:\d{2})/) || [];
+    const rest = ps.slice(1).filter(Boolean);
+    items.push({
+      date,
+      start: (time[1] || '').padStart(5, '0'),
+      end: (time[2] || '').padStart(5, '0'),
+      title: txt(el.querySelector('h6')),
+      host: txt(el.querySelector('p .text-body')),
+      place: rest.length ? rest[rest.length - 1] : '',
+      people: rest.slice(0, -1).join('; '),
+    });
+  }
+  return { ready: true, items };
+}

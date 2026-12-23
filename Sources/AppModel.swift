@@ -1,0 +1,246 @@
+import SwiftUI
+import WebKit
+
+@MainActor
+final class AppModel: ObservableObject {
+    static let shared = AppModel()
+    /// Lịch họp đọc trước để lời nhắc luôn mới nhất.
+    static let fullOrder: [SourceKind] = [.meeting, .docIn, .docOut]
+    static let backgroundLimit: TimeInterval = 23
+
+    @Published private(set) var data = SavedData()
+    @Published private(set) var progress: String?
+    @Published private(set) var errors: [SourceKind: String] = [:]
+    @Published private(set) var storageError: String?
+    @Published var tab: SourceKind = .docIn
+    @Published var showLogin = false
+    @Published var askLogin = false
+
+    let reader = Reader()
+    private let storage = Storage()
+    private var loaded = false
+    private var running: (task: Task<Void, Never>, full: Bool)?
+    private var hold = UIBackgroundTaskIdentifier.invalid
+    private let demo: Bool
+
+    private init() {
+        let info = ProcessInfo.processInfo
+        // Kiểm thử và ảnh chụp giao diện không được chạm vào eGov thật.
+        demo = info.arguments.contains("-demo") || info.environment["XCTestConfigurationFilePath"] != nil
+        if demo { loaded = true } else { load() }
+        #if DEBUG
+        if info.arguments.contains("-demo") { loadDemo() }
+        #endif
+    }
+
+    // MARK: Lưu trữ
+
+    @discardableResult
+    private func load() -> Bool {
+        if loaded { return true }
+        guard let saved = try? storage.load() else { return false }
+        data = saved
+        loaded = true
+        return true
+    }
+
+    private func save() {
+        guard loaded, !demo else { return }
+        do {
+            try storage.save(data)
+            storageError = nil
+        } catch {
+            storageError = "Không lưu được dữ liệu: \(error.localizedDescription)"
+        }
+    }
+
+    // MARK: Kiểm tra khi app đang mở
+
+    func appOpened() async {
+        load()
+        Storage.excludeWebKitFromBackup()
+        guard !demo else { return }
+        await Notifier.requestPermission()
+        await checkAll()
+    }
+
+    func checkAll() async {
+        guard !demo else { return }
+        while let current = running {
+            await current.task.value
+            // Lượt cũ bị iOS cắt ngang khi rời app thì phải đọc lại.
+            if current.full && !current.task.isCancelled { return }
+        }
+        // Đang đăng nhập thì không chen ngang.
+        guard !showLogin, load() else { return }
+        let task = Task {
+            await runFull()
+            running = nil
+        }
+        running = (task, true)
+        await task.value
+    }
+
+    private func runFull() async {
+        // Xin iOS thêm ít giây nếu người dùng rời app giữa lúc đang đọc.
+        hold = UIApplication.shared.beginBackgroundTask { [weak self] in
+            self?.running?.task.cancel()
+            self?.releaseHold()
+        }
+        defer { releaseHold(); progress = nil }
+
+        for kind in Self.fullOrder {
+            progress = "Đang đọc \(kind.label)…"
+            do {
+                await store(kind, try await reader.read(kind))
+            } catch is CancellationError {
+                return
+            } catch ReadError.needLogin {
+                await sessionExpired()
+                return
+            } catch {
+                errors[kind] = error.localizedDescription
+            }
+        }
+    }
+
+    private func releaseHold() {
+        guard hold != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(hold)
+        hold = .invalid
+    }
+
+    // MARK: Kiểm tra ở nền
+
+    func beginBackgroundRun() -> UUID? {
+        guard load() else { return nil }
+        let run = BackgroundRun()
+        data.runs.insert(run, at: 0)
+        data.runs = Array(data.runs.prefix(100))
+        save()
+        return run.id
+    }
+
+    func endBackgroundRun(_ id: UUID?, _ result: String) {
+        guard let i = data.runs.firstIndex(where: { $0.id == id && $0.end == nil }) else { return }
+        data.runs[i].end = Date()
+        data.runs[i].result = result
+        save()
+    }
+
+    /// Mỗi lượt nền chỉ đọc một danh sách, luân phiên.
+    func checkInBackground(_ id: UUID?) async -> (ok: Bool, result: String) {
+        guard loaded else { return (false, "Máy chưa mở khoá lần đầu, chưa đọc được dữ liệu") }
+        guard !showLogin else { return (false, "Bỏ qua: đang mở màn hình đăng nhập") }
+        guard running == nil else { return (true, "Bỏ qua: app đang tự kiểm tra") }
+
+        let kind = SourceKind.allCases[data.nextBackground % SourceKind.allCases.count]
+        data.nextBackground = (data.nextBackground + 1) % SourceKind.allCases.count
+        if let i = data.runs.firstIndex(where: { $0.id == id }) { data.runs[i].kind = kind }
+        save()
+
+        var outcome = (ok: false, result: "Bị dừng")
+        let task = Task {
+            do {
+                let items = try await reader.read(kind, limit: Self.backgroundLimit)
+                let fresh = await store(kind, items)
+                outcome = (true, "Xong: \(items.count) mục, \(fresh) mới")
+            } catch is CancellationError {
+                outcome = (false, "Bị dừng giữa chừng")
+            } catch ReadError.needLogin {
+                await sessionExpired()
+                outcome = (false, "Hết phiên, cần đăng nhập lại")
+            } catch {
+                outcome = (false, error.localizedDescription)
+            }
+            running = nil
+        }
+        running = (task, false)
+        await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+        return outcome
+    }
+
+    func setScheduleError(_ message: String?) {
+        guard data.scheduleError != message else { return }
+        data.scheduleError = message
+        save()
+    }
+
+    // MARK: Kết quả
+
+    @discardableResult
+    private func store(_ kind: SourceKind, _ items: [Item]) async -> Int {
+        let (snapshot, fresh) = Snapshot.merge(old: data.lists[kind.rawValue], items: items, kind: kind, now: Date())
+        data.lists[kind.rawValue] = snapshot
+        data.needsLogin = false
+        errors[kind] = nil
+        save()
+        Notifier.clearLogin()
+        await Notifier.announce(kind, fresh)
+        if kind == .meeting { await Notifier.syncReminders(items) }
+        return fresh.count
+    }
+
+    /// Chỉ báo một lần cho tới khi đọc lại được.
+    private func sessionExpired() async {
+        guard !data.needsLogin else { return }
+        data.needsLogin = true
+        save()
+        if UIApplication.shared.applicationState == .active {
+            askLogin = true
+        } else {
+            await Notifier.sessionExpired()
+        }
+    }
+
+    // MARK: Đăng nhập và xoá dữ liệu
+
+    func openLogin() {
+        running?.task.cancel()
+        showLogin = true
+    }
+
+    func clear(includingSession: Bool) async {
+        while let current = running {
+            current.task.cancel()
+            await current.task.value
+        }
+        reader.unload()
+        Notifier.clearAll()
+        storage.delete()
+        data = SavedData()
+        loaded = true
+        errors = [:]
+        if includingSession {
+            await WKWebsiteDataStore.default().removeData(
+                ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
+            data.needsLogin = true
+            save()
+        }
+    }
+
+    #if DEBUG
+    /// Dữ liệu bịa để chụp ảnh giao diện.
+    private func loadDemo() {
+        func doc(_ no: String, _ title: String, secret: Bool = false) -> Item {
+            var x = Item()
+            x.no = no; x.title = secret ? "(Văn bản có độ mật, mở eGov để xem)" : title; x.secret = secret
+            x.issued = "02/01/2030"; x.from = "Cơ quan Ví dụ"; x.kind = "Công văn"; x.signer = "Người Ký Mẫu"
+            return x
+        }
+        var meet = Item()
+        meet.date = "2030-01-03"; meet.start = "08:00"; meet.end = "09:30"
+        meet.title = "Họp thử nghiệm giao diện"; meet.place = "Phòng họp mẫu"; meet.host = "Người Chủ Trì Mẫu"
+        let docs = [doc("01/VD-TEST", "V/v dữ liệu mẫu để kiểm tra giao diện, trích yếu dài hơn một dòng"),
+                    doc("02/VD-TEST", "", secret: true)]
+        for (kind, items) in [(SourceKind.docIn, docs), (.docOut, docs), (.meeting, [meet])] {
+            var s = Snapshot(items: items)
+            s.seen[items[0].key(kind)] = Date().timeIntervalSince1970
+            data.lists[kind.rawValue] = s
+        }
+        data.runs = [BackgroundRun(end: Date(), kind: .docIn, result: "Xong: 2 mục, 1 mới")]
+        let args = ProcessInfo.processInfo.arguments
+        if let i = args.firstIndex(of: "-tab"), i + 1 < args.count { tab = SourceKind(rawValue: args[i + 1]) ?? .docIn }
+    }
+    #endif
+}

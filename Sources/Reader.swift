@@ -1,0 +1,156 @@
+import UIKit
+import WebKit
+
+enum ReadError: LocalizedError {
+    case needLogin
+    case timeout(Int)
+    case network(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .needLogin: return "Phiên đăng nhập đã hết"
+        case .timeout(let s): return "Quá \(s) giây chưa đọc xong, giữ dữ liệu cũ"
+        case .network(let m): return "Không tải được trang: \(m)"
+        }
+    }
+}
+
+/// Mở trang trong WKWebView ẩn và đọc nội dung đang hiển thị bằng reader.js.
+/// Không đọc cookie/token, không mở hay xử lý văn bản.
+@MainActor
+final class Reader: NSObject, WKNavigationDelegate {
+    static let pageSize = CGSize(width: 1280, height: 900)
+    static let loginPath = "/account/login"
+
+    let webView: WKWebView
+    private let script: String
+    private var fallbackWindow: UIWindow?
+    private var expected: WKNavigation?
+    private var committed = false
+    private var failure: ReadError?
+
+    override init() {
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .default()
+        // Khung rộng như máy tính để trang hiện đủ cột.
+        webView = WKWebView(frame: CGRect(origin: .zero, size: Reader.pageSize), configuration: config)
+        script = Bundle.main.url(forResource: "reader", withExtension: "js")
+            .flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
+        super.init()
+        webView.navigationDelegate = self
+        webView.isUserInteractionEnabled = false
+        webView.accessibilityElementsHidden = true
+    }
+
+    /// Đọc một danh sách. `load` chỉ được thay khi kiểm thử.
+    func read(_ kind: SourceKind, limit: TimeInterval = 45,
+              load: ((WKWebView) -> WKNavigation?)? = nil) async throws -> [Item] {
+        try await ensureInWindow()
+        webView.stopLoading()
+        failure = nil
+        committed = false
+        expected = load.map { $0(webView) } ?? webView.load(URLRequest(url: kind.url))
+
+        let js = "(() => {\n\(script)\nreturn JSON.stringify(\(kind.jsFunction)(\"\(kind.path)\"));\n})()"
+        let deadline = Date().addingTimeInterval(limit)
+        var last: String?
+        var same = 0
+        var away = 0
+
+        while Date() < deadline {
+            try await Task.sleep(nanoseconds: 1_000_000_000)
+            if let failure { throw failure }
+            // Trang cũ còn hiện cho tới khi trang mới bắt đầu thay thế: không đọc nhầm nó.
+            guard committed else { continue }
+            if isAway {
+                away += 1
+                if away > 10 { throw ReadError.needLogin }
+                last = nil
+                continue
+            }
+            away = 0
+            guard let text = await evaluate(js),
+                  let result = try? JSONDecoder().decode(ReadResult.self, from: Data(text.utf8)),
+                  result.ready, let items = result.items
+            else { last = nil; continue }
+            same = text == last ? same + 1 : 1
+            last = text
+            // Bảng trống có thể chỉ là chưa tải xong, nên chờ lâu hơn.
+            if same >= (items.isEmpty ? 8 : 3) { return items }
+        }
+        throw ReadError.timeout(Int(limit))
+    }
+
+    func unload() {
+        webView.stopLoading()
+        webView.loadHTMLString("", baseURL: nil)
+    }
+
+    /// Đang ở trang đăng nhập: tên miền khác, hoặc trang chuyển tiếp /account/login của eGov.
+    private var isAway: Bool {
+        guard let url = webView.url, let host = url.host else { return false }
+        return host != EGov.host || url.path.hasPrefix(Reader.loginPath)
+    }
+
+    private func evaluate(_ js: String) async -> String? {
+        await withCheckedContinuation { continuation in
+            var done = false
+            func finish(_ value: String?) {
+                guard !done else { return }
+                done = true
+                continuation.resume(returning: value)
+            }
+            // Vùng JS riêng của app: cùng thấy nội dung trang nhưng tách khỏi mã của trang.
+            webView.evaluateJavaScript(js, in: nil, in: .defaultClient) { result in
+                finish((try? result.get()) as? String)
+            }
+            // Tiến trình web có thể bị iOS đóng băng và không trả lời.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { finish(nil) }
+        }
+    }
+
+    // MARK: Giữ WebView trong view hierarchy
+
+    /// Khi iOS mở app ở nền có thể chưa có giao diện, nên tự tạo cửa sổ để chứa WebView.
+    private func ensureInWindow() async throws {
+        if webView.window != nil { return }
+        try await Task.sleep(nanoseconds: 500_000_000)
+        if webView.window != nil { return }
+        let frame = CGRect(origin: .zero, size: Reader.pageSize)
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        let window = scene.map { UIWindow(windowScene: $0) } ?? UIWindow(frame: frame)
+        window.frame = frame
+        window.windowLevel = UIWindow.Level(rawValue: UIWindow.Level.normal.rawValue - 1)
+        window.isUserInteractionEnabled = false
+        window.rootViewController = UIViewController()
+        window.isHidden = false
+        window.addSubview(webView)
+        fallbackWindow = window
+    }
+
+    func attach(to container: UIView) {
+        guard webView.superview !== container else { return }
+        container.addSubview(webView)
+        webView.frame = CGRect(origin: .zero, size: Reader.pageSize)
+        fallbackWindow?.isHidden = true
+        fallbackWindow = nil
+    }
+
+    // MARK: WKNavigationDelegate (chứng chỉ SSL do hệ thống kiểm tra như mặc định)
+
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        if navigation === expected { committed = true }
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        let e = error as NSError
+        // Bị thay bằng lượt chuyển trang khác thì không phải lỗi.
+        if e.domain == NSURLErrorDomain && e.code == NSURLErrorCancelled { return }
+        if e.domain == "WebKitErrorDomain" && e.code == 102 { return }
+        failure = .network(e.localizedDescription)
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        failure = .network("trình duyệt nhúng bị iOS đóng")
+    }
+}
