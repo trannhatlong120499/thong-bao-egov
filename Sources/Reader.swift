@@ -18,7 +18,7 @@ enum ReadError: LocalizedError {
 extension NSError {
     /// Mô tả lỗi tải trang kèm tên máy chủ và mã lỗi để tìm nguyên nhân.
     /// Chỉ lấy tên máy chủ, không lấy địa chỉ đầy đủ vì có thể chứa mã đăng nhập.
-    var webSummary: String {
+    @MainActor var webSummary: String {
         var codes: [String] = []
         var next: NSError? = self
         while let e = next, codes.count < 4 {
@@ -28,7 +28,8 @@ extension NSError {
             next = e.userInfo[NSUnderlyingErrorKey] as? NSError
         }
         let host = (userInfo[NSURLErrorFailingURLErrorKey] as? URL)?.host ?? "không rõ"
-        return "\(localizedDescription)\nMáy chủ: \(host)\nMã lỗi: \(codes.joined(separator: " > "))"
+        let detail = ServerTrust.problems[host].map { "\nChứng chỉ: \($0)" } ?? ""
+        return "\(localizedDescription)\nMáy chủ: \(host)\nMã lỗi: \(codes.joined(separator: " > "))\(detail)\niOS \(UIDevice.current.systemVersion)"
     }
 }
 
@@ -44,7 +45,7 @@ final class Reader: NSObject, WKNavigationDelegate {
     private var fallbackWindow: UIWindow?
     private var expected: WKNavigation?
     private var committed = false
-    private var failure: ReadError?
+    private(set) var failure: ReadError?
 
     override init() {
         let config = WKWebViewConfiguration()

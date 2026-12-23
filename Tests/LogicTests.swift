@@ -61,7 +61,7 @@ final class LogicTests: XCTestCase {
                           Reminder.plan([meeting("2030-02-01", "11:00")], now: now)[0].id)
     }
 
-    func testWebErrorShowsHostButNeverQuery() {
+    @MainActor func testWebErrorShowsHostButNeverQuery() {
         let tls = NSError(domain: "kCFErrorDomainCFNetwork", code: -1200, userInfo: ["_kCFStreamErrorCodeKey": -9816])
         let error = NSError(domain: NSURLErrorDomain, code: -1200, userInfo: [
             NSURLErrorFailingURLErrorKey: URL(string: "https://sso.example.invalid/a?code=BIMAT")!, NSUnderlyingErrorKey: tls])
