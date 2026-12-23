@@ -28,6 +28,8 @@ struct ReaderHost: UIViewRepresentable {
 struct LoginView: View {
     @Environment(\.dismiss) private var dismiss
     let onDone: () -> Void
+    /// Đổi số để dựng lại khung web, tức là tải lại từ đầu.
+    @State private var attempt = 0
 
     var body: some View {
         NavigationStack {
@@ -37,12 +39,15 @@ struct LoginView: View {
                     .foregroundStyle(.secondary)
                     .padding(8)
                 Divider()
-                LoginWebView()
+                LoginWebView { attempt += 1 }.id(attempt)
             }
             .navigationTitle("Đăng nhập eGov")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Đóng") { dismiss() } }
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button { attempt += 1 } label: { Label("Tải lại", systemImage: "arrow.clockwise") }
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Xong") { onDone(); dismiss() }
                 }
@@ -53,7 +58,9 @@ struct LoginView: View {
 }
 
 private struct LoginWebView: UIViewRepresentable {
-    func makeCoordinator() -> Coordinator { Coordinator() }
+    let retry: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(retry: retry) }
 
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
@@ -69,6 +76,9 @@ private struct LoginWebView: UIViewRepresentable {
     func updateUIView(_ view: WKWebView, context: Context) {}
 
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
+        private let retry: () -> Void
+        init(retry: @escaping () -> Void) { self.retry = retry }
+
         /// Liên kết mở cửa sổ mới thì mở ngay trong khung này.
         func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                      for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
@@ -89,16 +99,19 @@ private struct LoginWebView: UIViewRepresentable {
         func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
             let e = error as NSError
             guard e.domain == NSURLErrorDomain, e.code != NSURLErrorCancelled else { return }
-            show(webView, "Không tải được trang: \(e.localizedDescription)", cancel: false) { _ in }
+            show(webView, "Không tải được trang: \(e.webSummary)", cancel: true, ok: "Thử lại") { [retry] again in
+                if again { retry() }
+            }
         }
 
-        private func show(_ webView: WKWebView, _ message: String, cancel: Bool, _ done: @escaping (Bool) -> Void) {
+        private func show(_ webView: WKWebView, _ message: String, cancel: Bool, ok: String = "Đồng ý",
+                          _ done: @escaping (Bool) -> Void) {
             var top = webView.window?.rootViewController
             while let next = top?.presentedViewController { top = next }
             guard let top, !(top is UIAlertController), !top.isBeingDismissed else { return done(false) }
             let alert = UIAlertController(title: nil, message: message, preferredStyle: .alert)
             if cancel { alert.addAction(UIAlertAction(title: "Huỷ", style: .cancel) { _ in done(false) }) }
-            alert.addAction(UIAlertAction(title: "Đồng ý", style: .default) { _ in done(true) })
+            alert.addAction(UIAlertAction(title: ok, style: .default) { _ in done(true) })
             top.present(alert, animated: true)
         }
     }

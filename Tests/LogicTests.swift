@@ -61,6 +61,15 @@ final class LogicTests: XCTestCase {
                           Reminder.plan([meeting("2030-02-01", "11:00")], now: now)[0].id)
     }
 
+    func testWebErrorShowsHostButNeverQuery() {
+        let tls = NSError(domain: "kCFErrorDomainCFNetwork", code: -1200, userInfo: ["_kCFStreamErrorCodeKey": -9816])
+        let error = NSError(domain: NSURLErrorDomain, code: -1200, userInfo: [
+            NSURLErrorFailingURLErrorKey: URL(string: "https://sso.example.invalid/a?code=BIMAT")!, NSUnderlyingErrorKey: tls])
+        XCTAssertTrue(error.webSummary.contains("sso.example.invalid"))
+        XCTAssertTrue(error.webSummary.contains("-1200 > -1200/-9816"))
+        XCTAssertFalse(error.webSummary.contains("BIMAT"))
+    }
+
     func testSearchIgnoresAccents() {
         var x = doc("12/VD"); x.title = "Đề nghị báo cáo"
         XCTAssertTrue(x.matches("de nghi"))

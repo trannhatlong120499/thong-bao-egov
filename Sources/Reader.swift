@@ -15,6 +15,23 @@ enum ReadError: LocalizedError {
     }
 }
 
+extension NSError {
+    /// Mô tả lỗi tải trang kèm tên máy chủ và mã lỗi để tìm nguyên nhân.
+    /// Chỉ lấy tên máy chủ, không lấy địa chỉ đầy đủ vì có thể chứa mã đăng nhập.
+    var webSummary: String {
+        var codes: [String] = []
+        var next: NSError? = self
+        while let e = next, codes.count < 4 {
+            let tls = (e.userInfo["_kCFStreamErrorCodeKey"] as? NSNumber).map { "/\($0)" } ?? ""
+            let code = "\(e.code)\(tls)"
+            if codes.last != code { codes.append(code) }
+            next = e.userInfo[NSUnderlyingErrorKey] as? NSError
+        }
+        let host = (userInfo[NSURLErrorFailingURLErrorKey] as? URL)?.host ?? "không rõ"
+        return "\(localizedDescription)\nMáy chủ: \(host)\nMã lỗi: \(codes.joined(separator: " > "))"
+    }
+}
+
 /// Mở trang trong WKWebView ẩn và đọc nội dung đang hiển thị bằng reader.js.
 /// Không đọc cookie/token, không mở hay xử lý văn bản.
 @MainActor
@@ -147,7 +164,7 @@ final class Reader: NSObject, WKNavigationDelegate {
         // Bị thay bằng lượt chuyển trang khác thì không phải lỗi.
         if e.domain == NSURLErrorDomain && e.code == NSURLErrorCancelled { return }
         if e.domain == "WebKitErrorDomain" && e.code == 102 { return }
-        failure = .network(e.localizedDescription)
+        failure = .network(e.webSummary)
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
