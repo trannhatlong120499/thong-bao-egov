@@ -65,7 +65,13 @@ struct ListScreen: View {
             List {
                 header
                 if kind == .meeting { meetings } else {
-                    Section { rows(items) { DocRow(item: $0, isNew: $1) } }
+                    Section {
+                        rows(items) { item, isNew in
+                            NavigationLink(value: DocumentPage(title: item.no, url: item.documentURL ?? kind.url)) {
+                                DocRow(item: item, isNew: isNew)
+                            }
+                        }
+                    }
                 }
                 if items.isEmpty {
                     Text(emptyText).foregroundStyle(.secondary)
@@ -79,6 +85,7 @@ struct ListScreen: View {
                     Button { showStatus = true } label: { Label("Trạng thái", systemImage: "gearshape") }
                 }
             }
+            .navigationDestination(for: DocumentPage.self) { DocumentScreen(page: $0) }
             .sheet(isPresented: $showStatus) { StatusScreen() }
         }
     }

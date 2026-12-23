@@ -70,6 +70,15 @@ final class LogicTests: XCTestCase {
         XCTAssertFalse(error.webSummary.contains("BIMAT"))
     }
 
+    func testDocumentLinkStaysOnEGov() {
+        var x = doc("1")
+        XCTAssertNil(x.documentURL)
+        x.link = "//example.invalid/document/1"; XCTAssertNil(x.documentURL)
+        x.link = "/document/xem-den-xem?documentId=1&t=0"
+        XCTAssertEqual(x.documentURL?.host, EGov.host)
+        XCTAssertEqual(x.key(.docIn), doc("1").key(.docIn), "liên kết không được làm văn bản cũ thành mới")
+    }
+
     func testServerTrustHelper() {
         XCTAssertNotNil(ServerTrust.crossCertificate)
         XCTAssertFalse(ServerTrust.allows(URL(string: "http://id.vnpthub.vn/")))

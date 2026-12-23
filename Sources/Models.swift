@@ -52,7 +52,7 @@ enum EGov {
 /// Một dòng do reader.js trả về; văn bản và cuộc họp dùng chung, trường nào thiếu thì để trống.
 struct Item: Codable, Equatable {
     var no = "", title = "", issued = "", received = "", urgency = "", from = "", kind = "", signer = ""
-    var date = "", start = "", end = "", host = "", place = "", people = ""
+    var date = "", start = "", end = "", host = "", place = "", people = "", link = ""
     var secret = false
 
     init() {}
@@ -63,7 +63,7 @@ struct Item: Codable, Equatable {
         no = try s(.no); title = try s(.title); issued = try s(.issued); received = try s(.received)
         urgency = try s(.urgency); from = try s(.from); kind = try s(.kind); signer = try s(.signer)
         date = try s(.date); start = try s(.start); end = try s(.end); host = try s(.host)
-        place = try s(.place); people = try s(.people)
+        place = try s(.place); people = try s(.people); link = try s(.link)
         secret = try c.decodeIfPresent(Bool.self, forKey: .secret) ?? false
     }
 
@@ -71,6 +71,12 @@ struct Item: Codable, Equatable {
         source == .meeting
             ? [date, start, title, place].joined(separator: "|")
             : [no, issued, secret ? "" : title].joined(separator: "|")
+    }
+
+    /// Trang chi tiết trên eGov; nil nếu dữ liệu chưa có liên kết hợp lệ.
+    var documentURL: URL? {
+        guard link.hasPrefix("/document/"), let url = URL(string: EGov.base + link), url.host == EGov.host else { return nil }
+        return url
     }
 
     /// Giờ bắt đầu theo giờ Việt Nam; nil nếu trang không ghi rõ ngày giờ.

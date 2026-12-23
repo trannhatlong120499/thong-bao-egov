@@ -17,6 +17,13 @@ function readDocs(path) {
       const i = cols.indexOf(name);
       return i < 0 ? '' : txt(row.cells[i]);
     };
+    // Địa chỉ trang chi tiết có sẵn trong ô trích yếu; chỉ đọc, không bấm.
+    const linkOf = (cell) => {
+      const a = cell && cell.querySelector('a[href]');
+      if (!a) return '';
+      const u = new URL(a.getAttribute('href'), location.origin);
+      return u.origin === location.origin && u.pathname.startsWith('/document/') ? u.pathname + u.search : '';
+    };
     const items = [];
     for (const body of table.tBodies) {
       for (const row of body.rows) {
@@ -34,6 +41,7 @@ function readDocs(path) {
           from: at(row, 'cơ quan ban hành'),
           kind: at(row, 'loại văn bản'),
           signer: at(row, 'người ký'),
+          link: linkOf(row.cells[iTitle]),
         });
       }
     }

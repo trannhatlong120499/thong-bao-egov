@@ -27,6 +27,7 @@ final class AppModel: ObservableObject {
         let info = ProcessInfo.processInfo
         // Kiểm thử và ảnh chụp giao diện không được chạm vào eGov thật.
         demo = info.arguments.contains("-demo") || info.environment["XCTestConfigurationFilePath"] != nil
+        WebPage.deleteFiles()
         if demo { loaded = true } else { load() }
         #if DEBUG
         if info.arguments.contains("-demo") { loadDemo() }
@@ -206,6 +207,7 @@ final class AppModel: ObservableObject {
             await current.task.value
         }
         reader.unload()
+        WebPage.deleteFiles()
         Notifier.clearAll()
         storage.delete()
         data = SavedData()

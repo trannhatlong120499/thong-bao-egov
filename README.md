@@ -13,6 +13,7 @@ App chỉ đọc, theo dõi văn bản đến, văn bản đi và lịch họp t
 ## Dùng
 
 - Mở app, cho phép thông báo, bấm **Cần đăng nhập eGov**, tự đăng nhập, thấy trang chính thì bấm **Xong**.
+- Chạm vào một văn bản để xem chi tiết và tệp đính kèm trên trang eGov.
 - Lần đọc đầu chỉ ghi nhớ. Từ lần sau mới báo mục mới.
 - Biểu tượng bánh răng: nhật ký chạy nền, số lịch họp đã đặt nhắc, **Xoá dữ liệu**.
 

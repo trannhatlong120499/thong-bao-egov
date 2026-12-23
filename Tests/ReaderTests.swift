@@ -17,11 +17,13 @@ final class ReaderTests: XCTestCase {
 
     func testDocsWithSecretAndQuery() async throws {
         let items = try await read(.docOut, table("""
-        <tr><td>01/VD</td><td>Nội dung mẫu</td><td>Thường</td><td>01/01/2030</td></tr>
+        <tr><td>01/VD</td><td><a href="/document/xem-di-xem?documentId=7">Nội dung mẫu</a></td><td>Thường</td><td>01/01/2030</td></tr>
         <tr><td>02/VD</td><td>KHONG DUOC LO</td><td>Mật</td><td>01/01/2030</td></tr>
         """))
         XCTAssertEqual(items.map(\.no), ["01/VD", "02/VD"])
         XCTAssertEqual(items[0].title, "Nội dung mẫu")
+        XCTAssertEqual(items[0].documentURL?.absoluteString, EGov.base + "/document/xem-di-xem?documentId=7")
+        XCTAssertNil(items[1].documentURL)
         XCTAssertTrue(items[1].secret)
         XCTAssertFalse(items[1].title.contains("KHONG"))
     }
@@ -47,6 +49,17 @@ final class ReaderTests: XCTestCase {
         XCTAssertEqual(items.count, 1)
         XCTAssertEqual([items[0].date, items[0].start, items[0].end], ["2030-01-03", "08:00", "09:30"])
         XCTAssertEqual([items[0].title, items[0].place], ["Họp mẫu", "Phòng mẫu"])
+    }
+
+    func testAttachmentIsDownloadedForPreview() async throws {
+        let page = WebPage(url: SourceKind.docOut.url, autoStart: false)
+        page.loadForTest("<a id=a download='mau.txt'>x</a><script>a.href = URL.createObjectURL(new Blob(['xin chao'])); a.click()</script>")
+        for _ in 0..<20 where page.file == nil { try await Task.sleep(nanoseconds: 500_000_000) }
+        let file = try XCTUnwrap(page.file)
+        XCTAssertEqual(file.lastPathComponent, "mau.txt")
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "xin chao")
+        WebPage.deleteFiles()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
     }
 
     func testOtherDomainMeansLogin() async {
