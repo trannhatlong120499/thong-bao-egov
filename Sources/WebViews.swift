@@ -79,6 +79,15 @@ private struct LoginWebView: UIViewRepresentable {
         private let retry: () -> Void
         init(retry: @escaping () -> Void) { self.retry = retry }
 
+        func webView(_ webView: WKWebView, respondTo challenge: URLAuthenticationChallenge) async
+            -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+            await ServerTrust.respond(to: challenge)
+        }
+
+        func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
+            ServerTrust.allows(action.request.url) ? .allow : .cancel
+        }
+
         /// Liên kết mở cửa sổ mới thì mở ngay trong khung này.
         func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                      for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {

@@ -7,8 +7,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "1.0.1"
-    CURRENT_PROJECT_VERSION: "2"
+    MARKETING_VERSION: "1.0.2"
+    CURRENT_PROJECT_VERSION: "3"
     TARGETED_DEVICE_FAMILY: "1"
 targets:
   EGovNotify:
@@ -40,6 +40,11 @@ targets:
         UIBackgroundModes: [fetch]
         BGTaskSchedulerPermittedIdentifiers:
           - com.canhan.thongbaoegov.refresh
+        # iOS 17 trở xuống thiếu gốc Sectigo R46; việc xác minh nằm ở ServerTrust.swift.
+        NSAppTransportSecurity:
+          NSExceptionDomains:
+            id.vnpthub.vn:
+              NSExceptionAllowsInsecureHTTPLoads: true
         ITSAppUsesNonExemptEncryption: false
   EGovNotifyTests:
     type: bundle.unit-test

@@ -153,7 +153,16 @@ final class Reader: NSObject, WKNavigationDelegate {
         fallbackWindow = nil
     }
 
-    // MARK: WKNavigationDelegate (chứng chỉ SSL do hệ thống kiểm tra như mặc định)
+    // MARK: WKNavigationDelegate 
+
+    func webView(_ webView: WKWebView, respondTo challenge: URLAuthenticationChallenge) async
+        -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+        await ServerTrust.respond(to: challenge)
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
+        ServerTrust.allows(action.request.url) ? .allow : .cancel
+    }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         if navigation === expected { committed = true }

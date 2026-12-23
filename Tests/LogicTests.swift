@@ -70,6 +70,12 @@ final class LogicTests: XCTestCase {
         XCTAssertFalse(error.webSummary.contains("BIMAT"))
     }
 
+    func testServerTrustHelper() {
+        XCTAssertNotNil(ServerTrust.crossCertificate)
+        XCTAssertFalse(ServerTrust.allows(URL(string: "http://id.vnpthub.vn/")))
+        XCTAssertTrue(ServerTrust.allows(URL(string: "https://id.vnpthub.vn/")))
+    }
+
     func testSearchIgnoresAccents() {
         var x = doc("12/VD"); x.title = "Đề nghị báo cáo"
         XCTAssertTrue(x.matches("de nghi"))
