@@ -42,6 +42,9 @@ function readDocs(path) {
           kind: at(row, 'loại văn bản'),
           signer: at(row, 'người ký'),
           link: linkOf(row.cells[iTitle]),
+          serial: at(row, 'số đi') || at(row, 'số đến'),
+          // eGov in đậm trích yếu của văn bản chưa xem.
+          unread: norm(at(row, 'trạng thái')).includes('chưa xem') || !!row.cells[iTitle].querySelector('a.fw-bold'),
         });
       }
     }
@@ -121,12 +124,39 @@ function goNextPage(path) {
   return !!a;
 }
 
-function searchDocs(path, term) {
+function headCells(box) {
+  const norm = (e) => e.textContent.replace(/\s+/g, ' ').trim().normalize('NFC').toLowerCase();
+  return [...box.querySelector('table').tHead.rows[0].cells].map((cell) => ({ cell, name: norm(cell) }));
+}
+
+// Tìm trong một cột (nếu bảng có cột đó) hoặc bằng ô tìm nhanh. Trả về cách đã dùng.
+function searchDocs(path, term, column) {
   const box = location.pathname === path && docTable();
-  const input = box && box.querySelector('input[name="term"]');
-  if (!input) return false;
-  input.value = term;
-  input.dispatchEvent(new Event('input', { bubbles: true }));
-  input.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true }));
-  return true;
+  const quick = box && box.querySelector('input[name="term"]');
+  if (!quick) return '';
+  const set = (input, value) => {
+    if (input.value === value) return;
+    input.value = value;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true }));
+  };
+  const filters = box.querySelector('table').tHead.rows[1];
+  const at = headCells(box).findIndex((h) => h.name === column);
+  const target = filters && at >= 0 && filters.cells[at] ? filters.cells[at].querySelector('input') : null;
+  if (filters) for (const input of filters.querySelectorAll('input')) set(input, input === target ? term : '');
+  set(quick, target ? '' : term);
+  return target ? 'column' : 'quick';
+}
+
+// Bấm tiêu đề cột để sắp xếp. Mỗi lần gọi bấm tối đa một lần; trả về true khi đã đúng thứ tự.
+function sortBy(path, columns, direction) {
+  const box = location.pathname === path && docTable();
+  if (!box) return false;
+  const heads = headCells(box);
+  const head = columns.map((c) => heads.find((h) => h.name === c)).find(Boolean);
+  const icon = head && head.cell.querySelector('.sort-icon');
+  if (!icon) return false;
+  if (icon.classList.contains('active') && icon.classList.contains('fa-sort-amount-' + direction)) return true;
+  icon.parentElement.click();
+  return false;
 }

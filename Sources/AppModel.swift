@@ -227,7 +227,7 @@ final class AppModel: ObservableObject {
         func doc(_ no: String, _ title: String, secret: Bool = false) -> Item {
             var x = Item()
             x.no = no; x.title = secret ? "(Văn bản có độ mật, mở eGov để xem)" : title; x.secret = secret
-            x.issued = "02/01/2030"; x.from = "Cơ quan Ví dụ"; x.kind = "Công văn"; x.signer = "Người Ký Mẫu"
+            x.issued = "02/01/2030"; x.serial = "15"; x.unread = secret; x.from = "Cơ quan Ví dụ"; x.kind = "Công văn"; x.signer = "Người Ký Mẫu"
             return x
         }
         var meet = Item()

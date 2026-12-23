@@ -34,6 +34,24 @@ final class LogicTests: XCTestCase {
         XCTAssertEqual(fresh.map(\.no), ["4", "5"])
     }
 
+    func testNewestFirstAndFieldSearch() {
+        func d(_ no: String, _ day: String) -> Item { var x = doc(no); x.issued = day; x.serial = "S" + no; return x }
+        let items = [d("a", "02/01/2030"), d("b", ""), d("c", "31/12/2029"), d("d", "02/01/2030 09:30"), d("e", "02/01/2030")]
+        XCTAssertEqual(items.newestFirst.map(\.no), ["d", "a", "e", "c", "b"])
+        XCTAssertFalse(items.isNewestFirst)
+        XCTAssertTrue(items[0].matches("sa", field: .serial))
+        XCTAssertFalse(items[0].matches("sa", field: .title))
+        XCTAssertTrue(items[0].matches("trich yeu", field: .title))
+    }
+
+    func testSwitchingFromUnreadToAllIsSilentOnce() {
+        var old = Snapshot(items: [doc("1")]); old.seen = [doc("1").key(.docIn): 0]
+        let (next, none) = Snapshot.merge(old: old, items: [doc("2"), doc("1")], kind: .docIn, now: Date())
+        XCTAssertTrue(none.isEmpty)
+        XCTAssertEqual(Snapshot.merge(old: next, items: [doc("3"), doc("2")], kind: .docIn, now: Date()).fresh.map(\.no), ["3"])
+        XCTAssertEqual(Snapshot.merge(old: old, items: [doc("2")], kind: .docOut, now: Date()).fresh.count, 1)
+    }
+
     func testEmptyFirstReadStillCountsAsBaseline() {
         let (first, _) = Snapshot.merge(old: nil, items: [], kind: .docIn, now: Date())
         XCTAssertEqual(Snapshot.merge(old: first, items: [doc("1")], kind: .docIn, now: Date()).fresh.count, 1)

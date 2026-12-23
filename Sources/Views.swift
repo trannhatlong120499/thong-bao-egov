@@ -55,13 +55,18 @@ struct ListScreen: View {
     @EnvironmentObject private var model: AppModel
     let kind: SourceKind
     @State private var query = ""
+    @State private var field = SearchField.all
+    @State private var path = NavigationPath()
     @State private var showStatus = false
 
     private var snapshot: Snapshot? { model.data.lists[kind.rawValue] }
-    private var items: [Item] { (snapshot?.items ?? []).filter { $0.matches(query) } }
+    private var items: [Item] {
+        let found = (snapshot?.items ?? []).filter { $0.matches(query, field: field) }
+        return kind == .meeting ? found : found.newestFirst
+    }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             List {
                 header
                 if kind == .meeting { meetings } else {
@@ -78,7 +83,13 @@ struct ListScreen: View {
                 }
             }
             .navigationTitle(kind.label)
-            .searchable(text: $query, prompt: "Tìm kiếm")
+            .searchable(text: $query, prompt: kind == .meeting ? "Tìm kiếm" : "Trích yếu, \(SearchField.serial.label(kind).lowercased()), số ký hiệu")
+            .searchScopes($field) {
+                if kind != .meeting { ForEach(SearchField.allCases) { Text($0.label(kind)).tag($0) } }
+            }
+            .onSubmit(of: .search) {
+                if kind != .meeting, !query.isEmpty { path.append(FullListPage(kind: kind, term: query, field: field)) }
+            }
             .refreshable { await model.checkAll() }
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
@@ -86,7 +97,7 @@ struct ListScreen: View {
                 }
             }
             .navigationDestination(for: DocumentPage.self) { DocumentScreen(page: $0) }
-            .navigationDestination(for: FullListPage.self) { FullListScreen(kind: $0.kind) }
+            .navigationDestination(for: FullListPage.self) { FullListScreen(page: $0) }
             .sheet(isPresented: $showStatus) { StatusScreen() }
         }
     }
@@ -105,8 +116,9 @@ struct ListScreen: View {
                 .tint(.red)
             }
             if kind != .meeting {
-                NavigationLink(value: FullListPage(kind: kind)) {
-                    Label("Xem toàn bộ \(kind.label.lowercased())", systemImage: "list.bullet.rectangle")
+                NavigationLink(value: FullListPage(kind: kind, term: query, field: field)) {
+                    Label(query.isEmpty ? "Xem toàn bộ \(kind.label.lowercased())" : "Tìm “\(query)” trên toàn bộ",
+                          systemImage: query.isEmpty ? "list.bullet.rectangle" : "magnifyingglass")
                 }
             }
             Button { Task { await model.checkAll() } } label: {
@@ -168,9 +180,11 @@ struct DocRow: View {
                 Text(item.no.isEmpty ? "Chưa có số" : item.no).font(.headline)
                 Spacer()
                 if item.secret { Image(systemName: "lock.fill").foregroundStyle(.red).accessibilityLabel("Mật") }
+                if item.unread { Text("Chưa xem").font(.caption2.bold()).foregroundStyle(.blue) }
                 if isNew { NewBadge() }
             }
             Text(item.title).font(.subheadline)
+            Detail(icon: "number", text: item.serial.isEmpty ? "" : "Số đi/đến: \(item.serial)")
             Detail(icon: "building.2", text: item.from)
             Detail(icon: "signature", text: [item.kind, item.signer].filter { !$0.isEmpty }.joined(separator: " · "))
             Detail(icon: "calendar", text: dates)

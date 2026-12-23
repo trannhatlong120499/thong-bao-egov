@@ -31,11 +31,17 @@ enum SourceKind: String, Codable, CaseIterable, Identifiable {
     }
 
     var url: URL {
-        URL(string: EGov.base + path + (self == .docOut ? "?type=vanbandi" : ""))!
+        URL(string: EGov.base + path + query)!
     }
 
-    /// Mục "Tất cả" trên eGov. Trang theo dõi của Văn bản đến chỉ là mục "Chưa xem".
-    var allURL: URL { self == .docIn ? URL(string: EGov.base + path + "?type=all")! : url }
+    /// Mục "Tất cả" trên eGov: gồm cả văn bản đã xem và chưa xem.
+    private var query: String {
+        switch self {
+        case .docIn: return "?type=all"
+        case .docOut: return "?type=vanbandi"
+        case .meeting: return ""
+        }
+    }
 
     var jsFunction: String { self == .meeting ? "readSchedule" : "readDocs" }
 }
@@ -55,8 +61,8 @@ enum EGov {
 /// Một dòng do reader.js trả về; văn bản và cuộc họp dùng chung, trường nào thiếu thì để trống.
 struct Item: Codable, Equatable {
     var no = "", title = "", issued = "", received = "", urgency = "", from = "", kind = "", signer = ""
-    var date = "", start = "", end = "", host = "", place = "", people = "", link = ""
-    var secret = false
+    var date = "", start = "", end = "", host = "", place = "", people = "", link = "", serial = ""
+    var secret = false, unread = false
 
     init() {}
 
@@ -66,8 +72,9 @@ struct Item: Codable, Equatable {
         no = try s(.no); title = try s(.title); issued = try s(.issued); received = try s(.received)
         urgency = try s(.urgency); from = try s(.from); kind = try s(.kind); signer = try s(.signer)
         date = try s(.date); start = try s(.start); end = try s(.end); host = try s(.host)
-        place = try s(.place); people = try s(.people); link = try s(.link)
+        place = try s(.place); people = try s(.people); link = try s(.link); serial = try s(.serial)
         secret = try c.decodeIfPresent(Bool.self, forKey: .secret) ?? false
+        unread = try c.decodeIfPresent(Bool.self, forKey: .unread) ?? false
     }
 
     func key(_ source: SourceKind) -> String {
@@ -83,11 +90,19 @@ struct Item: Codable, Equatable {
     }
 
     /// Ngày nhận (hoặc ban hành) dạng yyyymmdd để so sánh cũ mới.
-    var dayNumber: Int? {
+    var dayNumber: Int? { sortKey.map { $0 / 10000 } }
+
+    /// Như trên, kèm giờ phút nếu trang có ghi: yyyymmddHHMM.
+    var sortKey: Int? {
         for text in [received, issued] {
             guard let r = text.range(of: #"\d{1,2}/\d{1,2}/\d{4}"#, options: .regularExpression) else { continue }
             let p = text[r].split(separator: "/").compactMap { Int($0) }
-            return p[2] * 10000 + p[1] * 100 + p[0]
+            var time = 0
+            if let t = text.range(of: #"\d{1,2}:\d{2}"#, options: .regularExpression) {
+                let q = text[t].split(separator: ":").compactMap { Int($0) }
+                time = q[0] * 100 + q[1]
+            }
+            return (p[2] * 10000 + p[1] * 100 + p[0]) * 10000 + time
         }
         return nil
     }
@@ -100,10 +115,16 @@ struct Item: Codable, Equatable {
         return EGov.calendar.date(from: DateComponents(year: d[0], month: d[1], day: d[2], hour: t[0], minute: t[1]))
     }
 
-    func matches(_ query: String) -> Bool {
+    func matches(_ query: String, field: SearchField = .all) -> Bool {
         let words = query.searchFolded.split(separator: " ")
         guard !words.isEmpty else { return true }
-        let all = [no, title, issued, received, urgency, from, kind, signer, date.dayMonthYear, start, host, place, people]
+        switch field {
+        case .all: break
+        case .title: return words.allSatisfy { title.searchFolded.contains($0) }
+        case .serial: return words.allSatisfy { serial.searchFolded.contains($0) }
+        case .number: return words.allSatisfy { no.searchFolded.contains($0) }
+        }
+        let all = [no, serial, title, issued, received, urgency, from, kind, signer, date.dayMonthYear, start, host, place, people]
             .joined(separator: " ").searchFolded
         return words.allSatisfy { all.contains($0) }
     }
@@ -119,6 +140,39 @@ extension String {
 
     /// "2026-01-31" -> "31/01/2026"
     var dayMonthYear: String { split(separator: "-").reversed().joined(separator: "/") }
+}
+
+enum SearchField: String, CaseIterable, Identifiable {
+    case all, title, serial, number
+
+    var id: String { rawValue }
+
+    func label(_ kind: SourceKind) -> String {
+        switch self {
+        case .all: return "Tất cả"
+        case .title: return "Trích yếu"
+        case .serial: return kind == .docIn ? "Số đến" : "Số đi"
+        case .number: return "Số ký hiệu"
+        }
+    }
+
+    /// Tên cột trên eGov; để trống thì dùng ô tìm nhanh.
+    func column(_ kind: SourceKind) -> String { self == .all ? "" : label(kind).lowercased() }
+}
+
+extension Array where Element == Item {
+    /// Ngày gần nhất trước; cùng ngày thì giữ thứ tự của eGov, không có ngày thì xuống cuối.
+    var newestFirst: [Item] {
+        enumerated().sorted { a, b in
+            let x = a.element.sortKey ?? 0, y = b.element.sortKey ?? 0
+            return x == y ? a.offset < b.offset : x > y
+        }.map(\.element)
+    }
+
+    var isNewestFirst: Bool {
+        let days = compactMap(\.dayNumber)
+        return zip(days, days.dropFirst()).allSatisfy { $0 >= $1 }
+    }
 }
 
 protocol PageReply: Decodable {
@@ -143,6 +197,8 @@ struct Snapshot: Codable {
     /// Khoá -> lúc thấy lần đầu (giây từ 1970); 0 là đã có từ lần ghi nhớ đầu tiên.
     var seen: [String: Double] = [:]
     var updatedAt = Date()
+    /// Địa chỉ đã đọc. Đổi sang mục khác thì lần đầu chỉ ghi nhớ, không báo.
+    var source: String?
 
     func isNew(_ item: Item, _ kind: SourceKind, now: Date = Date()) -> Bool {
         let at = seen[item.key(kind)] ?? 0
@@ -151,6 +207,9 @@ struct Snapshot: Codable {
 
     /// Gộp lần đọc mới vào bản cũ. Lần đầu (old == nil) chỉ ghi nhớ, không có mục mới.
     static func merge(old: Snapshot?, items: [Item], kind: SourceKind, now: Date) -> (Snapshot, fresh: [Item]) {
+        // Bản app trước không ghi địa chỉ; khi đó Văn bản đến chỉ đọc mục "Chưa xem".
+        let source = kind.url.absoluteString
+        let silent = old.map { ($0.source ?? (kind == .docIn ? "" : source)) != source } ?? true
         var seen = old?.seen ?? [:]
         var fresh: [Item] = []
         // Văn bản đã đọc rời danh sách thì văn bản cũ hơn dồn lên: nằm sau mục đã biết cuối cùng
@@ -159,8 +218,8 @@ struct Snapshot: Codable {
         for (index, item) in items.enumerated() {
             let key = item.key(kind)
             guard seen[key] == nil else { continue }
-            seen[key] = old == nil ? 0 : now.timeIntervalSince1970
-            guard old != nil else { continue }
+            seen[key] = silent ? 0 : now.timeIntervalSince1970
+            guard !silent else { continue }
             if let lastKnown, index > lastKnown, let day = item.dayNumber, let known = items[lastKnown].dayNumber, day < known {
                 seen[key] = 0
                 continue
@@ -174,7 +233,7 @@ struct Snapshot: Codable {
             let keep = current.union(newest)
             seen = seen.filter { keep.contains($0.key) }
         }
-        return (Snapshot(items: items, seen: seen, updatedAt: now), fresh)
+        return (Snapshot(items: items, seen: seen, updatedAt: now, source: source), fresh)
     }
 }
 

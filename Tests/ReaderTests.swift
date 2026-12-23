@@ -51,40 +51,50 @@ final class ReaderTests: XCTestCase {
         XCTAssertEqual([items[0].title, items[0].place], ["Họp mẫu", "Phòng mẫu"])
     }
 
-    func testFullListPagingAndSearch() async throws {
-        // Mô phỏng bảng phân trang của eGov: tải trễ, có lớp phủ đang tải, tìm sau 1,5 giây.
+    func testFullListSortsPagesAndSearches() async throws {
+        // Mô phỏng bảng của eGov: xếp cũ trước, tải trễ, đợi 1,5 giây rồi mới tìm hoặc sắp xếp.
+        // Cột "Số ký hiệu" cố tình không lọc được để thử cách dự phòng.
         let html = """
         <div class="data-table-container"><input name="term"><div id="load"></div>
-        <table><thead><tr><th>Số ký hiệu</th><th>Trích yếu</th></tr></thead><tbody id="rows"></tbody></table>
+        <table><thead><tr><th>Số ký hiệu</th><th>Trích yếu</th><th>Ngày Nhận<div id="sort"><i class="fas fa-sort-amount-down sort-icon"></i></div></th><th>Trạng thái</th></tr>
+        <tr><th><input id="fno"></th><th><input id="ftitle"></th><th><input></th><th><input></th></tr></thead><tbody id="rows"></tbody></table>
         <div id="sum"></div><ul class="pagination"><li id="cur" class="active"></li><li id="next"><a title="Trang sau">›</a></li></ul></div>
         <script>
-        const $ = (s) => document.querySelector(s), all = [...Array(25)].map((_, i) => 'VD' + (i + 1));
-        let page = 1, term = '', timer;
+        const $ = (s) => document.querySelector(s), all = [...Array(25)].map((_, i) => ({ no: 'VD' + (i + 1), title: 'Mẫu ' + (i % 5), day: i + 1 }));
+        let page = 1, order = '', timer;
         function draw() {
           $('#cur').textContent = page; $('#load').className = 'table-loading-overlay';
           setTimeout(() => {
-            const list = all.filter((x) => x.includes(term));
-            $('#rows').innerHTML = list.slice(page * 10 - 10, page * 10).map((x) => `<tr><td>${x}</td><td><a href="/document/xem-den-xem?documentId=${x}">Mẫu</a></td></tr>`).join('');
+            const list = all.filter((x) => x.no.includes($('input').value) && x.title.includes($('#ftitle').value));
+            if (order === 'desc') list.reverse();
+            $('#rows').innerHTML = list.slice(page * 10 - 10, page * 10).map((x) => `<tr><td>${x.no}</td><td><a class="${x.day > 24 ? 'fw-bold' : ''}" href="/document/xem-den-xem?documentId=${x.no}">${x.title}</a></td><td>${x.day}/1/2030</td><td></td></tr>`).join('');
             $('#sum').textContent = ` Tổng số: ${list.length} bản ghi `;
             $('#next').classList.toggle('disabled', page * 10 >= list.length); $('#load').className = '';
-          }, 800);
+          }, 600);
         }
+        const later = () => { clearTimeout(timer); page = 1; timer = setTimeout(draw, 1500); };
         $('#next a').onclick = () => { page++; draw(); };
-        $('input').onkeyup = () => { clearTimeout(timer); timer = setTimeout(() => { term = $('input').value; page = 1; draw(); }, 1500); };
+        document.querySelectorAll('input').forEach((i) => i.onkeyup = later);
+        $('#sort').onclick = () => { order = order === 'asc' ? 'desc' : 'asc'; $('#sort i').className = 'fas fa-sort-amount-' + (order === 'asc' ? 'up' : 'down') + ' sort-icon active'; later(); };
         draw();
         </script>
         """
         let reader = Reader()
-        let one = try await reader.firstPage(.docIn) { $0.loadHTMLString(html, baseURL: SourceKind.docIn.allURL) }
+        let one = try await reader.firstPage(.docIn) { $0.loadHTMLString(html, baseURL: SourceKind.docIn.url) }
         XCTAssertEqual([one.items?.count, one.page, one.total], [10, 1, 25])
+        XCTAssertEqual(one.items?.first?.no, "VD25")
+        XCTAssertEqual(one.items?.map(\.unread).prefix(2), [true, false])
         let two = try await reader.nextPage(.docIn, after: 1)
-        XCTAssertEqual(two.items?.first?.no, "VD11")
+        XCTAssertEqual(two.items?.first?.no, "VD15")
         let three = try await reader.nextPage(.docIn, after: 2)
-        XCTAssertEqual(three.items?.map(\.no), ["VD21", "VD22", "VD23", "VD24", "VD25"])
+        XCTAssertEqual(three.items?.map(\.no), ["VD5", "VD4", "VD3", "VD2", "VD1"])
         XCTAssertEqual(three.hasNext, false)
-        let found = try await reader.search(.docIn, term: "VD2")
-        XCTAssertEqual([found.total, found.page], [7, 1])
-        XCTAssertEqual(found.items?.first?.no, "VD2")
+        let title = try await reader.search(.docIn, term: "Mẫu 3", field: .title)
+        XCTAssertEqual(title.items?.map(\.no), ["VD24", "VD19", "VD14", "VD9", "VD4"])
+        let number = try await reader.search(.docIn, term: "VD7", field: .number)
+        XCTAssertEqual(number.items?.map(\.no), ["VD7"])
+        let cleared = try await reader.search(.docIn, term: "")
+        XCTAssertEqual(cleared.total, 25)
     }
 
     func testAttachmentIsDownloadedForPreview() async throws {
