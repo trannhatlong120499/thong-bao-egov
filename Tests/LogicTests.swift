@@ -26,6 +26,14 @@ final class LogicTests: XCTestCase {
         XCTAssertTrue(Snapshot.merge(old: second, items: [doc("2"), doc("3")], kind: .docIn, now: now).fresh.isEmpty)
     }
 
+    func testOlderDocumentsSlidingUpAreNotNew() {
+        func d(_ no: String, _ day: String) -> Item { var x = doc(no); x.received = day; return x }
+        let (first, _) = Snapshot.merge(old: nil, items: [d("3", "03/02/2030"), d("2", "02/02/2030")], kind: .docIn, now: Date())
+        let fresh = Snapshot.merge(old: first, items: [d("4", "04/02/2030 08:00"), d("2", "02/02/2030"), d("1", "31/01/2030"),
+                                                       d("5", "05/02/2030")], kind: .docIn, now: Date()).fresh
+        XCTAssertEqual(fresh.map(\.no), ["4", "5"])
+    }
+
     func testEmptyFirstReadStillCountsAsBaseline() {
         let (first, _) = Snapshot.merge(old: nil, items: [], kind: .docIn, now: Date())
         XCTAssertEqual(Snapshot.merge(old: first, items: [doc("1")], kind: .docIn, now: Date()).fresh.count, 1)

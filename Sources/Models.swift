@@ -34,6 +34,9 @@ enum SourceKind: String, Codable, CaseIterable, Identifiable {
         URL(string: EGov.base + path + (self == .docOut ? "?type=vanbandi" : ""))!
     }
 
+    /// Mục "Tất cả" trên eGov. Trang theo dõi của Văn bản đến chỉ là mục "Chưa xem".
+    var allURL: URL { self == .docIn ? URL(string: EGov.base + path + "?type=all")! : url }
+
     var jsFunction: String { self == .meeting ? "readSchedule" : "readDocs" }
 }
 
@@ -79,6 +82,16 @@ struct Item: Codable, Equatable {
         return url
     }
 
+    /// Ngày nhận (hoặc ban hành) dạng yyyymmdd để so sánh cũ mới.
+    var dayNumber: Int? {
+        for text in [received, issued] {
+            guard let r = text.range(of: #"\d{1,2}/\d{1,2}/\d{4}"#, options: .regularExpression) else { continue }
+            let p = text[r].split(separator: "/").compactMap { Int($0) }
+            return p[2] * 10000 + p[1] * 100 + p[0]
+        }
+        return nil
+    }
+
     /// Giờ bắt đầu theo giờ Việt Nam; nil nếu trang không ghi rõ ngày giờ.
     var startDate: Date? {
         let d = date.split(separator: "-").compactMap { Int($0) }
@@ -108,9 +121,21 @@ extension String {
     var dayMonthYear: String { split(separator: "-").reversed().joined(separator: "/") }
 }
 
-struct ReadResult: Decodable {
+protocol PageReply: Decodable {
+    var ready: Bool { get }
+}
+
+struct ReadResult: PageReply {
     var ready: Bool
     var items: [Item]?
+}
+
+struct PageResult: PageReply {
+    var ready: Bool
+    var items: [Item]?
+    var page: Int?
+    var hasNext: Bool?
+    var total: Int?
 }
 
 struct Snapshot: Codable {
@@ -128,11 +153,18 @@ struct Snapshot: Codable {
     static func merge(old: Snapshot?, items: [Item], kind: SourceKind, now: Date) -> (Snapshot, fresh: [Item]) {
         var seen = old?.seen ?? [:]
         var fresh: [Item] = []
-        for item in items {
+        // Văn bản đã đọc rời danh sách thì văn bản cũ hơn dồn lên: nằm sau mục đã biết cuối cùng
+        // và cũ ngày hơn mục đó. Đó không phải văn bản mới.
+        let lastKnown = kind == .meeting ? nil : items.lastIndex { seen[$0.key(kind)] != nil }
+        for (index, item) in items.enumerated() {
             let key = item.key(kind)
             guard seen[key] == nil else { continue }
             seen[key] = old == nil ? 0 : now.timeIntervalSince1970
             guard old != nil else { continue }
+            if let lastKnown, index > lastKnown, let day = item.dayNumber, let known = items[lastKnown].dayNumber, day < known {
+                seen[key] = 0
+                continue
+            }
             if kind == .meeting, let start = item.startDate, start <= now { continue }
             fresh.append(item)
         }

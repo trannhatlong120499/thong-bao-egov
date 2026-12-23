@@ -63,38 +63,78 @@ final class Reader: NSObject, WKNavigationDelegate {
     /// Đọc một danh sách. `load` chỉ được thay khi kiểm thử.
     func read(_ kind: SourceKind, limit: TimeInterval = 45,
               load: ((WKWebView) -> WKNavigation?)? = nil) async throws -> [Item] {
+        try await open(kind.url, load)
+        let result: ReadResult = try await poll("\(kind.jsFunction)(\"\(kind.path)\")", limit: limit) {
+            // Bảng trống có thể chỉ là chưa tải xong, nên chờ lâu hơn.
+            $0.items.map { $0.isEmpty ? 8 : 3 }
+        }
+        return result.items ?? []
+    }
+
+    // MARK: Xem toàn bộ, từng trang một
+
+    func firstPage(_ kind: SourceKind, load: ((WKWebView) -> WKNavigation?)? = nil) async throws -> PageResult {
+        try await open(kind.allURL, load)
+        return try await poll("readPage(\"\(kind.path)\")", limit: 45) { $0.items.map { $0.isEmpty ? 8 : 2 } }
+    }
+
+    func nextPage(_ kind: SourceKind, after page: Int) async throws -> PageResult {
+        try await ensureInWindow()
+        failure = nil
+        _ = await evaluate(wrap("goNextPage(\"\(kind.path)\")"))
+        return try await poll("readPage(\"\(kind.path)\")", limit: 30, every: 0.5) { $0.page == page + 1 ? 2 : nil }
+    }
+
+    func search(_ kind: SourceKind, term: String) async throws -> PageResult {
+        try await ensureInWindow()
+        failure = nil
+        let text = String(decoding: try JSONEncoder().encode(term), as: UTF8.self)
+        _ = await evaluate(wrap("searchDocs(\"\(kind.path)\", \(text))"))
+        // eGov đợi 1,5 giây sau lần gõ cuối rồi mới tìm.
+        try await Task.sleep(nanoseconds: 2_200_000_000)
+        return try await poll("readPage(\"\(kind.path)\")", limit: 30, every: 0.5) { $0.page == 1 ? 3 : nil }
+    }
+
+    private func open(_ url: URL, _ load: ((WKWebView) -> WKNavigation?)?) async throws {
         try await ensureInWindow()
         webView.stopLoading()
         failure = nil
         committed = false
-        expected = load.map { $0(webView) } ?? webView.load(URLRequest(url: kind.url))
+        expected = load.map { $0(webView) } ?? webView.load(URLRequest(url: url))
+    }
 
-        let js = "(() => {\n\(script)\nreturn JSON.stringify(\(kind.jsFunction)(\"\(kind.path)\"));\n})()"
+    private func wrap(_ call: String) -> String {
+        "(() => {\n\(script)\nreturn JSON.stringify(\(call));\n})()"
+    }
+
+    /// Hỏi lại đều đặn tới khi kết quả giống nhau đủ số lần. `need` trả về nil nếu chưa dùng được.
+    private func poll<T: PageReply>(_ call: String, limit: TimeInterval, every interval: Double = 1,
+                                    need: (T) -> Int?) async throws -> T {
+        let js = wrap(call)
         let deadline = Date().addingTimeInterval(limit)
         var last: String?
         var same = 0
-        var away = 0
+        var away = 0.0
 
         while Date() < deadline {
-            try await Task.sleep(nanoseconds: 1_000_000_000)
+            try await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
             if let failure { throw failure }
             // Trang cũ còn hiện cho tới khi trang mới bắt đầu thay thế: không đọc nhầm nó.
             guard committed else { continue }
             if isAway {
-                away += 1
+                away += interval
                 if away > 10 { throw ReadError.needLogin }
                 last = nil
                 continue
             }
             away = 0
             guard let text = await evaluate(js),
-                  let result = try? JSONDecoder().decode(ReadResult.self, from: Data(text.utf8)),
-                  result.ready, let items = result.items
+                  let result = try? JSONDecoder().decode(T.self, from: Data(text.utf8)),
+                  result.ready, let times = need(result)
             else { last = nil; continue }
             same = text == last ? same + 1 : 1
             last = text
-            // Bảng trống có thể chỉ là chưa tải xong, nên chờ lâu hơn.
-            if same >= (items.isEmpty ? 8 : 3) { return items }
+            if same >= times { return result }
         }
         throw ReadError.timeout(Int(limit))
     }

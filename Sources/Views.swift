@@ -86,6 +86,7 @@ struct ListScreen: View {
                 }
             }
             .navigationDestination(for: DocumentPage.self) { DocumentScreen(page: $0) }
+            .navigationDestination(for: FullListPage.self) { FullListScreen(kind: $0.kind) }
             .sheet(isPresented: $showStatus) { StatusScreen() }
         }
     }
@@ -102,6 +103,11 @@ struct ListScreen: View {
                     Label("Cần đăng nhập eGov", systemImage: "person.crop.circle.badge.exclamationmark")
                 }
                 .tint(.red)
+            }
+            if kind != .meeting {
+                NavigationLink(value: FullListPage(kind: kind)) {
+                    Label("Xem toàn bộ \(kind.label.lowercased())", systemImage: "list.bullet.rectangle")
+                }
             }
             Button { Task { await model.checkAll() } } label: {
                 HStack {
@@ -152,7 +158,7 @@ private struct Detail: View {
     }
 }
 
-private struct DocRow: View {
+struct DocRow: View {
     let item: Item
     let isNew: Bool
 

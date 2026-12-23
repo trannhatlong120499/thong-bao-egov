@@ -83,3 +83,50 @@ function readSchedule(path) {
   }
   return { ready: true, items };
 }
+
+// ---------- Xem toàn bộ danh sách: chỉ lật trang và tìm kiếm, không đụng tới văn bản ----------
+
+function docTable() {
+  const norm = (e) => e.textContent.replace(/\s+/g, ' ').trim().normalize('NFC').toLowerCase();
+  return [...document.querySelectorAll('.data-table-container')].find((box) => {
+    const head = box.querySelector('table') && box.querySelector('table').tHead;
+    return head && head.rows[0] && [...head.rows[0].cells].some((c) => norm(c) === 'trích yếu');
+  });
+}
+
+function nextLink(box) {
+  const a = box.querySelector('.pagination a[title="Trang sau"]');
+  return a && !a.closest('li').classList.contains('disabled') ? a : null;
+}
+
+function readPage(path) {
+  const r = readDocs(path);
+  const box = r.ready && docTable();
+  if (!box || box.querySelector('.table-loading-overlay')) return { ready: false };
+  const active = box.querySelector('.pagination li.active');
+  const total = box.textContent.normalize('NFC').match(/Tổng số:\s*([\d.,]+)/);
+  return {
+    ready: true,
+    items: r.items,
+    page: active ? parseInt(active.textContent, 10) || 1 : 1,
+    hasNext: !!nextLink(box),
+    total: total ? parseInt(total[1].replace(/\D/g, ''), 10) : r.items.length,
+  };
+}
+
+function goNextPage(path) {
+  const box = location.pathname === path && docTable();
+  const a = box && nextLink(box);
+  if (a) a.click();
+  return !!a;
+}
+
+function searchDocs(path, term) {
+  const box = location.pathname === path && docTable();
+  const input = box && box.querySelector('input[name="term"]');
+  if (!input) return false;
+  input.value = term;
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  input.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true }));
+  return true;
+}

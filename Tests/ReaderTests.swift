@@ -51,6 +51,42 @@ final class ReaderTests: XCTestCase {
         XCTAssertEqual([items[0].title, items[0].place], ["Họp mẫu", "Phòng mẫu"])
     }
 
+    func testFullListPagingAndSearch() async throws {
+        // Mô phỏng bảng phân trang của eGov: tải trễ, có lớp phủ đang tải, tìm sau 1,5 giây.
+        let html = """
+        <div class="data-table-container"><input name="term"><div id="load"></div>
+        <table><thead><tr><th>Số ký hiệu</th><th>Trích yếu</th></tr></thead><tbody id="rows"></tbody></table>
+        <div id="sum"></div><ul class="pagination"><li id="cur" class="active"></li><li id="next"><a title="Trang sau">›</a></li></ul></div>
+        <script>
+        const $ = (s) => document.querySelector(s), all = [...Array(25)].map((_, i) => 'VD' + (i + 1));
+        let page = 1, term = '', timer;
+        function draw() {
+          $('#cur').textContent = page; $('#load').className = 'table-loading-overlay';
+          setTimeout(() => {
+            const list = all.filter((x) => x.includes(term));
+            $('#rows').innerHTML = list.slice(page * 10 - 10, page * 10).map((x) => `<tr><td>${x}</td><td><a href="/document/xem-den-xem?documentId=${x}">Mẫu</a></td></tr>`).join('');
+            $('#sum').textContent = ` Tổng số: ${list.length} bản ghi `;
+            $('#next').classList.toggle('disabled', page * 10 >= list.length); $('#load').className = '';
+          }, 800);
+        }
+        $('#next a').onclick = () => { page++; draw(); };
+        $('input').onkeyup = () => { clearTimeout(timer); timer = setTimeout(() => { term = $('input').value; page = 1; draw(); }, 1500); };
+        draw();
+        </script>
+        """
+        let reader = Reader()
+        let one = try await reader.firstPage(.docIn) { $0.loadHTMLString(html, baseURL: SourceKind.docIn.allURL) }
+        XCTAssertEqual([one.items?.count, one.page, one.total], [10, 1, 25])
+        let two = try await reader.nextPage(.docIn, after: 1)
+        XCTAssertEqual(two.items?.first?.no, "VD11")
+        let three = try await reader.nextPage(.docIn, after: 2)
+        XCTAssertEqual(three.items?.map(\.no), ["VD21", "VD22", "VD23", "VD24", "VD25"])
+        XCTAssertEqual(three.hasNext, false)
+        let found = try await reader.search(.docIn, term: "VD2")
+        XCTAssertEqual([found.total, found.page], [7, 1])
+        XCTAssertEqual(found.items?.first?.no, "VD2")
+    }
+
     func testAttachmentIsDownloadedForPreview() async throws {
         let page = WebPage(url: SourceKind.docOut.url, autoStart: false)
         page.loadForTest("<a id=a download='mau.txt'>x</a><script>a.href = URL.createObjectURL(new Blob(['xin chao'])); a.click()</script>")
