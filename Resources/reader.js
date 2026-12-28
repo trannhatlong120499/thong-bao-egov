@@ -43,12 +43,14 @@ function readDocs(path) {
           signer: at(row, 'người ký'),
           link: linkOf(row.cells[iTitle]),
           serial: at(row, 'số đi') || at(row, 'số đến'),
-          // eGov in đậm trích yếu của văn bản chưa xem.
+          // eGov in đậm (văn bản đến) hoặc tô đỏ (văn bản đi) trích yếu của văn bản chưa xem.
           viewed: norm(at(row, 'trạng thái')).includes('đã xem'),
-          unread: norm(at(row, 'trạng thái')).includes('chưa xem') || !!row.cells[iTitle].querySelector('a.fw-bold'),
+          unread: norm(at(row, 'trạng thái')).includes('chưa xem') || !!row.cells[iTitle].querySelector('a.fw-bold, a.text-unread'),
         });
       }
     }
+    // Văn bản đi không có cột trạng thái: khi trong bảng có dòng tô đỏ thì các dòng còn lại là đã xem.
+    if (path.includes('xem-di') && items.some((x) => x.unread)) for (const x of items) x.viewed = !x.unread;
     return { ready: true, items };
   }
   return { ready: false };
@@ -149,17 +151,20 @@ function searchDocs(path, term, column) {
   return target ? 'column' : 'quick';
 }
 
-// Bấm tiêu đề cột để sắp xếp. Mỗi lần gọi bấm tối đa một lần; trả về true khi đã đúng thứ tự.
-function sortBy(path, columns, direction) {
+// Chọn số dòng mỗi trang lớn nhất như người dùng bấm. Mỗi lần gọi làm một bước:
+// 'wait' là gọi lại, 'done' là vừa chọn xong, 'same' là đã lớn nhất hoặc không có ô chọn.
+function growPage(path) {
   const box = location.pathname === path && docTable();
-  if (!box) return false;
-  const heads = headCells(box);
-  const head = columns.map((c) => heads.find((h) => h.name === c)).find(Boolean);
-  const icon = head && head.cell.querySelector('.sort-icon');
-  if (!icon) return false;
-  if (icon.classList.contains('active') && icon.classList.contains('fa-sort-amount-' + direction)) return true;
-  icon.parentElement.click();
-  return false;
+  const select = box && box.querySelector('ng-select');
+  const target = select && select.querySelector('.ng-select-container');
+  if (!target) return 'same';
+  const num = (e) => (e ? parseInt(e.textContent.replace(/\D+/g, ' ').trim(), 10) || 0 : 0);
+  const press = () => target.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+  const options = [...document.querySelectorAll('.ng-dropdown-panel .ng-option')].sort((a, b) => num(b) - num(a));
+  if (!options.length) { press(); return 'wait'; }
+  if (num(options[0]) <= num(select.querySelector('.ng-value'))) { options[0].click(); return 'same'; }
+  options[0].click();
+  return 'done';
 }
 
 // ---------- Trang chi tiết: đọc bảng thông tin, danh sách tệp và tải tệp người dùng chọn ----------

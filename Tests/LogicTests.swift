@@ -40,6 +40,13 @@ final class LogicTests: XCTestCase {
         XCTAssertEqual(Snapshot.merge(old: first, items: [doc("3"), read, doc("1")], kind: .docIn, now: Date()).fresh.map(\.no), ["3"])
     }
 
+    func testBiggerPageIsSilentOnce() {
+        let (first, _) = Snapshot.merge(old: nil, items: (1...10).map { doc("\($0)") }, kind: .docOut, now: Date())
+        let (next, none) = Snapshot.merge(old: first, items: (1...200).map { doc("\($0)") }, kind: .docOut, now: Date())
+        XCTAssertTrue(none.isEmpty)
+        XCTAssertEqual(Snapshot.merge(old: next, items: (1...201).map { doc("\($0)") }, kind: .docOut, now: Date()).fresh.count, 1)
+    }
+
     func testNewestFirstAndFieldSearch() {
         func d(_ no: String, _ day: String) -> Item { var x = doc(no); x.issued = day; x.serial = "S" + no; return x }
         let items = [d("a", "02/01/2030"), d("b", ""), d("c", "31/12/2029"), d("d", "02/01/2030 09:30"), d("e", "02/01/2030")]

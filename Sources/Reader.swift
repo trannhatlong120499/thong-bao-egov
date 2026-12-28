@@ -46,8 +46,8 @@ final class Reader: NSObject, WKNavigationDelegate {
     private var expected: WKNavigation?
     private var committed = false
     private(set) var failure: ReadError?
-    /// Danh sách mà eGov sắp xếp theo ngày không đúng; khỏi thử lại mỗi lần tải.
-    private var badDateSort: Set<SourceKind> = []
+    /// Các dòng của trang vừa đọc, để biết trang sau đã thật sự hiện ra.
+    private var shown: [Item] = []
 
     override init() {
         let config = WKWebViewConfiguration()
@@ -78,40 +78,48 @@ final class Reader: NSObject, WKNavigationDelegate {
     func firstPage(_ kind: SourceKind, load: ((WKWebView) -> WKNavigation?)? = nil) async throws -> PageResult {
         try await open(kind.url, load)
         let page: PageResult = try await poll("readPage(\"\(kind.path)\")", limit: 45) { $0.items.map { $0.isEmpty ? 8 : 2 } }
-        guard page.items?.isEmpty == false, !badDateSort.contains(kind) else { return page }
-        // Mặc định eGov có thể đưa hết văn bản chưa xem lên trước. Trang đầu khi đó vẫn giảm dần theo ngày,
-        // nên không thể nhìn trang đầu mà bỏ qua: luôn bấm sắp xếp theo cột ngày.
-        // Nếu kết quả sai (ví dụ máy chủ so ngày như chữ) thì trả về thứ tự gốc.
-        let dates = kind == .docIn ? ["ngày nhận", "ngày ban hành"] : ["ngày ban hành"]
-        guard try await sort(kind, dates, "down") else { return page }
-        let sorted = try await afterChange(kind)
-        let items = sorted.items ?? []
-        if items.isNewestFirst, (items.first?.dayNumber ?? 0) >= (page.items?.compactMap(\.dayNumber).max() ?? 0) { return sorted }
-        badDateSort.insert(kind)
-        guard try await sort(kind, ["stt"], "up") else { return sorted }
-        return try await afterChange(kind)
+        // Nhiều dòng mỗi trang thì tải hết danh sách nhanh hơn hẳn.
+        let count = page.items?.count ?? 0
+        guard page.hasNext == true, await growPage(kind) else { return remember(page) }
+        do {
+            return remember(try await afterChange(kind) { ($0.items?.count ?? 0) > count })
+        } catch ReadError.timeout {
+            return remember(try await afterChange(kind))
+        }
     }
 
-    private func sort(_ kind: SourceKind, _ columns: [String], _ direction: String) async throws -> Bool {
-        let names = String(decoding: try JSONEncoder().encode(columns), as: UTF8.self)
-        for _ in 0..<4 {
-            if await evaluate(wrap("sortBy(\"\(kind.path)\", \(names), \"\(direction)\")")) == "true" { return true }
-            try await Task.sleep(nanoseconds: 250_000_000)
+    /// Trả về true nếu vừa đổi số dòng mỗi trang.
+    private func growPage(_ kind: SourceKind) async -> Bool {
+        for _ in 0..<8 {
+            switch await evaluate(wrap("growPage(\"\(kind.path)\")")) {
+            case "\"done\"": return true
+            case "\"same\"": return false
+            default: try? await Task.sleep(nanoseconds: 350_000_000)
+            }
         }
         return false
     }
 
+    private func remember(_ page: PageResult) -> PageResult {
+        shown = page.items ?? []
+        return page
+    }
+
     /// eGov đợi 1,5 giây sau thao tác cuối rồi mới tải lại bảng.
-    private func afterChange(_ kind: SourceKind) async throws -> PageResult {
+    private func afterChange(_ kind: SourceKind, _ ok: @escaping (PageResult) -> Bool = { _ in true }) async throws -> PageResult {
         try await Task.sleep(nanoseconds: 2_200_000_000)
-        return try await poll("readPage(\"\(kind.path)\")", limit: 30, every: 0.5) { $0.page == 1 ? 3 : nil }
+        return try await poll("readPage(\"\(kind.path)\")", limit: 30, every: 0.5) { $0.page == 1 && ok($0) ? 3 : nil }
     }
 
     func nextPage(_ kind: SourceKind, after page: Int) async throws -> PageResult {
         try await ensureInWindow()
         failure = nil
         _ = await evaluate(wrap("goNextPage(\"\(kind.path)\")"))
-        return try await poll("readPage(\"\(kind.path)\")", limit: 30, every: 0.5) { $0.page == page + 1 ? 2 : nil }
+        // Số trang đổi trước khi dữ liệu về, nên phải chờ cả các dòng đổi.
+        let before = shown
+        return remember(try await poll("readPage(\"\(kind.path)\")", limit: 30, every: 0.5) {
+            $0.page == page + 1 && $0.items?.isEmpty == false && $0.items != before ? 2 : nil
+        })
     }
 
     func search(_ kind: SourceKind, term: String, field: SearchField = .all) async throws -> PageResult {
@@ -123,9 +131,9 @@ final class Reader: NSObject, WKNavigationDelegate {
         let items = result.items ?? []
         // Máy chủ bỏ qua ô lọc theo cột thì dùng ô tìm nhanh. Văn bản mật đã ẩn trích yếu nên không so được.
         guard how == "\"column\"", !term.isEmpty, !items.isEmpty,
-              !items.contains(where: { $0.secret || $0.matches(term, field: field) }) else { return result }
+              !items.contains(where: { $0.secret || $0.matches(term, field: field) }) else { return remember(result) }
         _ = await evaluate(wrap("searchDocs(\"\(kind.path)\", \(text), \"\")"))
-        return try await afterChange(kind)
+        return remember(try await afterChange(kind))
     }
 
     private func open(_ url: URL, _ load: ((WKWebView) -> WKNavigation?)?) async throws {

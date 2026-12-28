@@ -162,12 +162,13 @@ enum SearchField: String, CaseIterable, Identifiable {
 }
 
 extension Array where Element == Item {
-    /// Ngày gần nhất trước; cùng ngày thì giữ thứ tự của eGov, không có ngày thì xuống cuối.
+    /// Ngày gần nhất trước; cùng ngày thì số đi/số đến lớn trước, rồi tới thứ tự của eGov; không có ngày thì xuống cuối.
     var newestFirst: [Item] {
-        enumerated().sorted { a, b in
-            let x = a.element.sortKey ?? 0, y = b.element.sortKey ?? 0
-            return x == y ? a.offset < b.offset : x > y
-        }.map(\.element)
+        map { ($0, $0.sortKey ?? 0, Int($0.serial) ?? 0) }.enumerated().sorted { a, b in
+            let x = a.element, y = b.element
+            if x.1 != y.1 { return x.1 > y.1 }
+            return x.2 == y.2 ? a.offset < b.offset : x.2 > y.2
+        }.map(\.element.0)
     }
 
     var isNewestFirst: Bool {
@@ -210,7 +211,10 @@ struct Snapshot: Codable {
     static func merge(old: Snapshot?, items: [Item], kind: SourceKind, now: Date) -> (Snapshot, fresh: [Item]) {
         // Bản app trước không ghi địa chỉ; khi đó Văn bản đến chỉ đọc mục "Chưa xem".
         let source = kind.url.absoluteString
-        let silent = old.map { ($0.source ?? (kind == .docIn ? "" : source)) != source } ?? true
+        // Số dòng mỗi trang vừa được tăng (10 lên 200) thì cả loạt văn bản cũ hiện ra: cũng chỉ ghi nhớ.
+        let silent = old.map {
+            ($0.source ?? (kind == .docIn ? "" : source)) != source || (kind != .meeting && items.count > $0.items.count + 20)
+        } ?? true
         var seen = old?.seen ?? [:]
         var fresh: [Item] = []
         // Văn bản đã đọc rời danh sách thì văn bản cũ hơn dồn lên: nằm sau mục đã biết cuối cùng
@@ -221,8 +225,8 @@ struct Snapshot: Codable {
             guard seen[key] == nil else { continue }
             seen[key] = silent ? 0 : now.timeIntervalSince1970
             guard !silent else { continue }
-            // Văn bản đến đã xem trên eGov thì không còn là mới, dù app thấy lần đầu.
-            if kind == .docIn, item.viewed {
+            // Văn bản đã xem trên eGov thì không còn là mới, dù app thấy lần đầu.
+            if kind != .meeting, item.viewed {
                 seen[key] = 0
                 continue
             }

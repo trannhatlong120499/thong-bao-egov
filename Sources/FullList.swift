@@ -1,113 +1,137 @@
 import SwiftUI
+import WebKit
 
-/// Toàn bộ văn bản, tải dần từng trang của eGov bằng một WebView riêng. Chỉ giữ trong bộ nhớ.
+/// Toàn bộ văn bản. eGov xếp văn bản chưa xem lên trước, nên phải tải hết các trang rồi mới xếp theo ngày được.
+/// Dùng một WebView riêng, chỉ giữ trong bộ nhớ.
 @MainActor
 final class FullList: ObservableObject {
     @Published private(set) var items: [Item] = []
     @Published private(set) var total = 0
-    @Published private(set) var hasNext = false
+    /// Số văn bản đã đọc trong lượt tải đang chạy.
+    @Published private(set) var loaded = 0
+    /// Đã tải đủ toàn bộ danh sách (không tính lúc đang tìm trên eGov).
+    @Published private(set) var complete = false
     @Published private(set) var busy = false
     @Published private(set) var error: String?
     @Published private(set) var needsLogin = false
+    @Published private(set) var term = ""
+    @Published private(set) var field = SearchField.all
 
     let kind: SourceKind
     let reader = Reader()
-    /// Trang cuối đã tải; 0 là chưa tải lần nào.
-    private(set) var page = 0
-    @Published private(set) var term = ""
-    @Published private(set) var field = SearchField.all
-    /// Tăng khi xoá dữ liệu, để kết quả đang tải dở không hiện lại.
+    /// Danh sách đầy đủ, để hiện lại ngay khi bỏ tìm.
+    private var full: [Item] = []
+    /// Tăng khi xoá dữ liệu hoặc khi có yêu cầu mới, để lượt đang tải dở dừng lại.
     private var epoch = 0
 
     init(kind: SourceKind) { self.kind = kind }
 
+    var isEmpty: Bool { items.isEmpty && !complete }
+
     func reset() {
         epoch += 1
-        items = []; total = 0; page = 0; term = ""; field = .all
-        hasNext = false; error = nil; needsLogin = false
+        items = []; full = []; total = 0; loaded = 0; term = ""; field = .all
+        complete = false; error = nil; needsLogin = false
     }
 
     /// Thêm hoặc thay các văn bản vừa đọc ở lượt kiểm tra, không làm mất chỗ đang cuộn.
     func absorb(_ latest: [Item]) {
-        guard page > 0, term.isEmpty else { return }
-        add(latest)
+        guard complete else { return }
+        full = merged(full, latest)
+        guard term.isEmpty else { return }
+        items = full
         total = max(total, items.count)
     }
 
-    private func add(_ more: [Item]) {
-        var merged = items
+    private func merged(_ old: [Item], _ more: [Item]) -> [Item] {
+        var result = old
         var index: [String: Int] = [:]
-        for (i, item) in merged.enumerated() { index[item.listID(kind)] = i }
+        for (i, item) in result.enumerated() { index[item.listID(kind)] = i }
         for item in more {
-            // Có văn bản mới chen vào thì các trang sau bị lặp dòng.
-            if let i = index[item.listID(kind)] { merged[i] = item } else {
-                index[item.listID(kind)] = merged.count
-                merged.append(item)
+            // Danh sách thay đổi trong lúc lật trang thì có dòng bị lặp.
+            if let i = index[item.listID(kind)] { result[i] = item } else {
+                index[item.listID(kind)] = result.count
+                result.append(item)
             }
         }
-        items = merged.newestFirst
+        return result.newestFirst
     }
 
-    func reload() async {
-        await run(reset: true) { [self] in
-            var result = try await reader.firstPage(kind)
-            if !term.isEmpty { result = try await reader.search(kind, term: term, field: field) }
-            return result
-        }
-        await loadPastUnread()
-    }
-
-    /// Phòng khi eGov vẫn đưa hết văn bản chưa xem lên trước dù đã sắp theo ngày: tải tiếp tới khi gặp
-    /// văn bản đã xem để xếp chung theo ngày. Tối đa 10 trang.
-    private func loadPastUnread() async {
-        let started = epoch, text = term
-        while started == epoch, text == term, page < 10, hasNext, error == nil, !busy,
-              kind == .docIn, items.allSatisfy(\.unread) {
-            let before = page
-            await loadMore()
-            if page == before { return }
+    /// `load` chỉ được thay khi kiểm thử.
+    func reload(load: ((WKWebView) -> WKNavigation?)? = nil) async {
+        let text = term, field = field
+        await run { [self] in
+            // Trang web còn nhớ từ khoá cũ thì xoá đi trước khi đọc toàn bộ.
+            let first = try await reader.firstPage(kind, load: load)
+            if !text.isEmpty { return try await reader.search(kind, term: text, field: field) }
+            guard searched else { return first }
+            let all = try await reader.search(kind, term: "")
+            searched = false
+            return all
         }
     }
 
-    func loadMore() async {
-        guard hasNext, error == nil else { return }
-        await run(reset: false) { [self] in try await reader.nextPage(kind, after: page) }
-    }
+    /// WebView đang giữ một từ khoá tìm.
+    private var searched = false
 
-    /// Tìm trên toàn bộ văn bản bằng ô tìm kiếm của eGov.
+    /// Tìm bằng ô tìm kiếm của eGov. Bỏ tìm thì hiện lại ngay danh sách đầy đủ.
     func search(_ text: String, _ newField: SearchField) async {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        while busy { try? await Task.sleep(nanoseconds: 200_000_000) }
         guard text != term || (newField != field && !text.isEmpty) else { return }
+        epoch += 1
+        let mine = epoch
         term = text
         field = newField
-        if page == 0 { return await reload() }
-        await run(reset: true) { [self] in try await reader.search(kind, term: text, field: newField) }
-        await loadPastUnread()
+        error = nil
+        items = text.isEmpty ? full : []
+        total = items.count
+        if text.isEmpty, complete { return }
+        while busy { try? await Task.sleep(nanoseconds: 200_000_000) }
+        guard mine == epoch else { return }
+        if text.isEmpty || !opened { return await reload() }
+        searched = true
+        await run { [self] in try await reader.search(kind, term: text, field: newField) }
     }
 
-    private func run(reset: Bool, _ work: @escaping () async throws -> PageResult) async {
+    /// WebView đã mở được danh sách ít nhất một lần.
+    private var opened = false
+
+    private func run(_ first: @escaping () async throws -> PageResult) async {
         guard !busy else { return }
         busy = true
-        let started = epoch
+        let started = epoch, isFull = term.isEmpty
+        // Đang có danh sách đầy đủ thì giữ nguyên trên màn hình tới khi tải xong bản mới.
+        let hold = isFull && complete
         error = nil
         needsLogin = false
+        loaded = 0
         // Tách khỏi thao tác kéo làm mới, vì SwiftUI có thể huỷ thao tác đó giữa chừng.
         await Task {
+            defer { busy = false }
             do {
-                let result = try await work()
-                guard started == epoch else { busy = false; return }
-                if reset { items = [] }
-                add(result.items ?? [])
-                page = result.page ?? 1
-                total = result.total ?? items.count
-                hasNext = result.hasNext ?? false
+                var got: [Item] = []
+                // Có văn bản đổi chỗ giữa lúc lật trang thì có thể sót: thiếu thì đọc thêm một lượt.
+                for pass in 0..<2 {
+                    var result = pass == 0 ? try await first() : try await reader.firstPage(kind)
+                    opened = true
+                    while true {
+                        guard started == epoch else { return }
+                        got = merged(got, result.items ?? [])
+                        loaded = got.count
+                        if !hold { items = got }
+                        total = max(result.total ?? 0, got.count)
+                        guard result.hasNext == true else { break }
+                        result = try await reader.nextPage(kind, after: result.page ?? 1)
+                    }
+                    if !isFull || got.count >= total { break }
+                }
+                items = got
+                if isFull { full = got; complete = true }
             } catch {
-                guard started == epoch else { busy = false; return }
+                guard started == epoch else { return }
                 if case ReadError.needLogin = error { needsLogin = true }
                 self.error = error.localizedDescription
             }
-            busy = false
         }.value
     }
 }
@@ -132,7 +156,10 @@ struct DocumentsScreen: View {
 
     private var snapshot: Snapshot? { model.data.lists[kind.rawValue] }
 
-    /// Chữ đang gõ chưa bấm Tìm: lọc tạm trong phần đã tải.
+    /// Có đủ danh sách thì lọc ngay trên máy. Riêng số đến không có trong bảng của eGov nên cần nhờ eGov tìm.
+    private var canSearchServer: Bool { !list.complete || kind == .docIn }
+
+    /// Chữ đang gõ chưa bấm Tìm: lọc trong phần đã tải.
     private var isTyping: Bool {
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
         return !text.isEmpty && (text != list.term || field != list.field)
@@ -140,7 +167,7 @@ struct DocumentsScreen: View {
 
     private var items: [Item] {
         // Trong lúc đợi eGov thì hiện ngay các văn bản đã lưu.
-        let all = list.page == 0 ? (snapshot?.items ?? []).newestFirst : list.items
+        let all = list.isEmpty && list.term.isEmpty ? (snapshot?.items ?? []).newestFirst : list.items
         return isTyping ? all.filter { $0.matches(query, field: field) } : all
     }
 
@@ -149,25 +176,19 @@ struct DocumentsScreen: View {
         NavigationStack(path: $path) {
             List {
                 CheckSection(kind: kind)
+                if list.busy || list.error != nil || items.isEmpty { Section { status(items.isEmpty) } }
                 Section {
-                    if isTyping {
-                        Button { search() } label: { Label("Tìm “\(query)” trên toàn bộ văn bản", systemImage: "magnifyingglass") }
+                    if isTyping, canSearchServer {
+                        Button { search() } label: { Label("Tìm “\(query)” trên eGov", systemImage: "magnifyingglass") }
                     }
-                    ForEach(Array(items.enumerated()), id: \.offset) { index, item in
+                    ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                         NavigationLink(value: DocumentPage(item: item, kind: kind)) {
                             DocRow(item: item, isNew: snapshot?.isNew(item, kind) ?? false)
                         }
-                        .onAppear {
-                            if index == items.count - 1, !isTyping { Task { await list.loadMore() } }
-                        }
                     }
                 } header: {
-                    if list.page > 0 {
-                        Text((list.term.isEmpty ? "Tất cả văn bản" : "Kết quả tìm “\(list.term)”")
-                             + ": đã tải \(list.items.count) / \(max(list.total, list.items.count))")
-                    }
+                    if !list.isEmpty { Text(header(items.count)) }
                 }
-                Section { status(items.isEmpty) }
             }
             .background(ReaderHost(reader: list.reader).accessibilityHidden(true))
             .navigationTitle(kind.label)
@@ -188,32 +209,36 @@ struct DocumentsScreen: View {
         }
     }
 
-    private func search() { Task { await list.search(query, field) } }
+    private func header(_ count: Int) -> String {
+        if isTyping { return "Khớp “\(query)”: \(count) văn bản" }
+        return (list.term.isEmpty ? "Tất cả văn bản" : "Kết quả tìm “\(list.term)”") + ": \(count)"
+    }
+
+    private func search() { if canSearchServer { Task { await list.search(query, field) } } }
 
     private func checked() async {
         guard model.lastCheck != nil else { return list.reset() }
-        if list.page == 0 || list.error != nil { await list.reload() } else { list.absorb(snapshot?.items ?? []) }
+        if !list.complete || list.error != nil { await list.reload() } else { list.absorb(snapshot?.items ?? []) }
     }
 
     @ViewBuilder private func status(_ isEmpty: Bool) -> some View {
         if list.busy {
-            HStack { ProgressView(); Text("Đang tải từ eGov…").foregroundStyle(.secondary) }
+            HStack {
+                ProgressView()
+                Text(list.loaded > 0 ? "Đang tải \(list.loaded) / \(list.total) văn bản để xếp theo ngày…" : "Đang tải từ eGov…")
+                    .foregroundStyle(.secondary)
+            }
         } else if let error = list.error {
             Label(error, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.orange)
             if list.needsLogin { Button("Đăng nhập eGov") { model.openLogin() } }
             Button("Thử lại") { Task { await list.reload() } }
-        } else if list.page == 0 {
-            if model.progress != nil {
-                Text("Kiểm tra xong sẽ tải toàn bộ văn bản.").foregroundStyle(.secondary)
-            } else if isEmpty {
-                Text("Chưa có dữ liệu. Đăng nhập eGov rồi kiểm tra.").foregroundStyle(.secondary)
-            }
         } else if isTyping {
-            if isEmpty { Text("Chưa thấy trong phần đã tải. Bấm Tìm để tìm trên toàn bộ.").foregroundStyle(.secondary) }
-        } else if list.hasNext {
-            Button("Tải thêm") { Task { await list.loadMore() } }
+            Text("Không thấy văn bản nào khớp.").foregroundStyle(.secondary)
+        } else if list.isEmpty, list.term.isEmpty {
+            Text(model.progress != nil ? "Kiểm tra xong sẽ tải toàn bộ văn bản." : "Chưa có dữ liệu. Đăng nhập eGov rồi kiểm tra.")
+                .foregroundStyle(.secondary)
         } else {
-            Text(isEmpty ? "Không có văn bản nào." : "Đã hết danh sách.").foregroundStyle(.secondary)
+            Text("Không có văn bản nào.").foregroundStyle(.secondary)
         }
     }
 }

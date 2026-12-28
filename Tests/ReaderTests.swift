@@ -53,53 +53,57 @@ final class ReaderTests: XCTestCase {
         XCTAssertEqual([items[0].title, items[0].place], ["Họp mẫu", "Phòng mẫu"])
     }
 
-    func testFullListSortsPagesAndSearches() async throws {
-        // Mô phỏng bảng của eGov: văn bản chưa xem trước, đã xem sau (mỗi nhóm giảm dần theo ngày), tải trễ, đợi 1,5 giây rồi mới tìm hoặc sắp xếp.
-        // Cột "Số ký hiệu" cố tình không lọc được để thử cách dự phòng.
-        let html = """
-        <div class="data-table-container"><input name="term"><div id="load"></div>
-        <table><thead><tr><th>Số ký hiệu</th><th>Trích yếu</th><th>Ngày Nhận<div id="sort"><i class="fas fa-sort-amount-down sort-icon"></i></div></th><th>Trạng thái</th></tr>
-        <tr><th><input id="fno"></th><th><input id="ftitle"></th><th><input></th><th><input></th></tr></thead><tbody id="rows"></tbody></table>
-        <div id="sum"></div><ul class="pagination"><li id="cur" class="active"></li><li id="next"><a title="Trang sau">›</a></li></ul></div>
-        <script>
-        const $ = (s) => document.querySelector(s), all = [...Array(25)].map((_, i) => ({ no: 'VD' + (i + 1), title: 'Mẫu ' + (i % 5), day: i + 1, unread: i < 12 || i === 24 }));
-        let page = 1, order = '', timer;
-        function draw() {
-          $('#cur').textContent = page; $('#load').className = 'table-loading-overlay';
-          setTimeout(() => {
-            const list = all.filter((x) => x.no.includes($('input').value) && x.title.includes($('#ftitle').value));
-            if (order !== 'asc') list.reverse();
-            if (!order) list.sort((a, b) => b.unread - a.unread);
-            $('#rows').innerHTML = list.slice(page * 10 - 10, page * 10).map((x) => `<tr><td>${x.no}</td><td><a class="${x.unread ? 'fw-bold' : ''}" href="/document/xem-den-xem?documentId=${x.no}">${x.title}</a></td><td>${x.day}/1/2030</td><td>${x.unread ? 'Chưa xem' : 'Đã xem'}</td></tr>`).join('');
-            $('#sum').textContent = ` Tổng số: ${list.length} bản ghi `;
-            $('#next').classList.toggle('disabled', page * 10 >= list.length); $('#load').className = '';
-          }, 600);
-        }
-        const later = () => { clearTimeout(timer); page = 1; timer = setTimeout(draw, 1500); };
-        $('#next a').onclick = () => { page++; draw(); };
-        document.querySelectorAll('input').forEach((i) => i.onkeyup = later);
-        $('#sort').onclick = () => { order = order === 'asc' ? 'desc' : 'asc'; $('#sort i').className = 'fas fa-sort-amount-' + (order === 'asc' ? 'up' : 'down') + ' sort-icon active'; later(); };
-        draw();
-        </script>
-        """
-        let reader = Reader()
-        let one = try await reader.firstPage(.docIn) { $0.loadHTMLString(html, baseURL: SourceKind.docIn.url) }
-        XCTAssertEqual([one.items?.count, one.page, one.total], [10, 1, 25])
-        XCTAssertEqual(one.items?.first?.no, "VD25")
-        XCTAssertEqual(one.items?.map(\.unread).prefix(2), [true, false])
-        XCTAssertEqual(one.items?.map(\.viewed).prefix(2), [false, true])
-        XCTAssertEqual(one.items?[1].no, "VD24", "văn bản đã xem phải nằm đúng ngày")
-        let two = try await reader.nextPage(.docIn, after: 1)
-        XCTAssertEqual(two.items?.first?.no, "VD15")
-        let three = try await reader.nextPage(.docIn, after: 2)
-        XCTAssertEqual(three.items?.map(\.no), ["VD5", "VD4", "VD3", "VD2", "VD1"])
-        XCTAssertEqual(three.hasNext, false)
-        let title = try await reader.search(.docIn, term: "Mẫu 3", field: .title)
-        XCTAssertEqual(title.items?.map(\.no), ["VD24", "VD19", "VD14", "VD9", "VD4"])
-        let number = try await reader.search(.docIn, term: "VD7", field: .number)
-        XCTAssertEqual(number.items?.map(\.no), ["VD7"])
-        let cleared = try await reader.search(.docIn, term: "")
-        XCTAssertEqual(cleared.total, 25)
+    /// Mô phỏng Văn bản đi: 265 văn bản, 208 chưa xem đứng trước, 57 đã xem dồn cuối; 10 dòng mỗi trang.
+    /// Số trang đổi trước khi dữ liệu về, đợi 1,5 giây rồi mới tìm hoặc đổi số dòng.
+    private let bigTable = """
+    <div class="data-table-container"><ng-select><div class="ng-select-container"><div class="ng-value">10</div></div></ng-select><input name="term">
+    <table><thead><tr><th>Số ký hiệu</th><th>Trích yếu</th><th>Số đi</th><th>Ngày Ban Hành</th></tr>
+    <tr><th><input id="fno"></th><th><input id="ftitle"></th><th><input></th><th><input></th></tr></thead><tbody id="rows"></tbody></table>
+    <div id="sum"></div><ul class="pagination"><li id="cur" class="active"></li><li id="next"><a title="Trang sau">›</a></li></ul></div><div id="panel"></div>
+    <script>
+    const $ = (s) => document.querySelector(s), day = (back) => { const d = new Date(2026, 11, 26 - back); return `${d.getDate()}/${d.getMonth() + 1}/${d.getFullYear()}`; };
+    const all = [...Array(265)].map((_, i) => i < 208 ? { no: 'CX' + i, unread: true, day: day(i + 1) } : { no: 'DX' + (i - 208), day: day(i - 208) });
+    all.forEach((x, i) => { x.n = 1000 - i; x.title = 'Mẫu ' + (i % 100); });
+    let page = 1, size = 10, timer;
+    function draw() {
+      $('#cur').textContent = page;
+      setTimeout(() => {
+        const list = all.filter((x) => (x.no + x.title).includes($('input[name=term]').value) && x.title.includes($('#ftitle').value));
+        $('#rows').innerHTML = list.slice(page * size - size, page * size).map((x) => `<tr><td>${x.no}</td><td><a class="${x.unread ? 'text-unread' : ''}" href="/document/xem-di-xem?documentId=${x.no}">${x.title}</a></td><td>${x.n}</td><td>${x.day}</td></tr>`).join('');
+        $('#sum').textContent = ` Tổng số: ${list.length} bản ghi `;
+        $('#next').classList.toggle('disabled', page * size >= list.length);
+      }, 400);
+    }
+    const later = () => { clearTimeout(timer); page = 1; timer = setTimeout(draw, 1500); };
+    $('#next a').onclick = () => { page++; draw(); };
+    document.querySelectorAll('input').forEach((i) => i.onkeyup = later);
+    $('.ng-select-container').onmousedown = () => setTimeout(() => {
+      $('#panel').innerHTML = '<div class="ng-dropdown-panel">' + [10, 50, 100, 200].map((n) => `<div class="ng-option">${n}</div>`).join('') + '</div>';
+      document.querySelectorAll('.ng-option').forEach((o) => o.onclick = () => { size = +o.textContent; $('.ng-value').textContent = size; $('#panel').innerHTML = ''; later(); });
+    }, 100);
+    draw();
+    </script>
+    """
+
+    func testWholeListIsLoadedThenSortedByDate() async throws {
+        let list = FullList(kind: .docOut)
+        await list.reload { [bigTable] in $0.loadHTMLString(bigTable, baseURL: SourceKind.docOut.url) }
+        XCTAssertNil(list.error)
+        XCTAssertTrue(list.complete)
+        XCTAssertEqual([list.items.count, list.total], [265, 265])
+        XCTAssertEqual(list.items.first?.no, "DX0", "văn bản đã xem ngày 26/12 phải đứng đầu")
+        XCTAssertEqual(list.items.prefix(4).map(\.no), ["DX0", "CX0", "DX1", "CX1"])
+        XCTAssertTrue(list.items.isNewestFirst)
+        XCTAssertEqual(list.items.filter(\.unread).count, 208)
+
+        await list.search("Mẫu 7", .title)
+        XCTAssertEqual(list.items.count, 33)
+        XCTAssertTrue(list.items.allSatisfy { $0.title.contains("Mẫu 7") } && list.items.isNewestFirst)
+        await list.search("", .all)
+        XCTAssertEqual(list.items.count, 265)
+        // Cột "Số ký hiệu" cố tình không lọc được để thử ô tìm nhanh.
+        await list.search("DX56", .number)
+        XCTAssertEqual(list.items.map(\.no), ["DX56"])
     }
 
     func testAttachmentIsDownloadedForPreview() async throws {
