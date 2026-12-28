@@ -89,7 +89,7 @@ final class ReaderTests: XCTestCase {
         let list = FullList(kind: .docOut)
         await list.reload { [bigTable] in $0.loadHTMLString(bigTable, baseURL: SourceKind.docOut.url) }
         XCTAssertNil(list.error)
-        XCTAssertTrue(list.complete)
+        XCTAssertTrue(list.complete && list.synced && !list.busy)
         XCTAssertEqual([list.items.count, list.total], [265, 265])
         XCTAssertEqual(list.items.first?.no, "DX0", "văn bản đã xem ngày 26/12 phải đứng đầu")
         XCTAssertEqual(list.items.prefix(4).map(\.no), ["DX0", "CX0", "DX1", "CX1"])

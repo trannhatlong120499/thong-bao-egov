@@ -14,13 +14,15 @@ struct Storage {
         return (try? JSONDecoder().decode(SavedData.self, from: raw)) ?? SavedData()
     }
 
-    func save(_ data: SavedData) throws {
+    func save(_ data: SavedData) throws { try Storage.write(data, to: file) }
+
+    static func write<T: Encodable>(_ value: T, to file: URL) throws {
         let folder = file.deletingLastPathComponent()
         try FileManager.default.createDirectory(
             at: folder, withIntermediateDirectories: true,
             attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
-        Storage.excludeFromBackup(folder)
-        try JSONEncoder().encode(data)
+        excludeFromBackup(folder)
+        try JSONEncoder().encode(value)
             .write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
 

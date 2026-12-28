@@ -24,7 +24,10 @@ final class AppModel: ObservableObject {
     private var loaded = false
     private var running: (task: Task<Void, Never>, full: Bool)?
     private var hold = UIBackgroundTaskIdentifier.invalid
-    private let demo: Bool
+    let demo: Bool
+    /// Tăng để các tab bỏ danh sách đang giữ, hoặc tải lại toàn bộ.
+    @Published private(set) var clearCount = 0
+    @Published private(set) var reloadCount = 0
 
     private init() {
         let info = ProcessInfo.processInfo
@@ -205,6 +208,8 @@ final class AppModel: ObservableObject {
         showLogin = true
     }
 
+    func reloadEverything() { reloadCount += 1 }
+
     func clear(includingSession: Bool) async {
         while let current = running {
             current.task.cancel()
@@ -214,6 +219,8 @@ final class AppModel: ObservableObject {
         WebPage.deleteFiles()
         Notifier.clearAll()
         storage.delete()
+        await ListStore.shared.deleteAll()
+        clearCount += 1
         data = SavedData()
         loaded = true
         errors = [:]

@@ -62,6 +62,65 @@ final class LogicTests: XCTestCase {
         d.urgency = "Hỏa tốc"; XCTAssertTrue(d.isUrgent)
     }
 
+    private func many(_ range: Range<Int>, unread: Bool = false) -> [Item] {
+        range.map { n in
+            var x = doc("\(n)")
+            x.link = "/document/xem-den-xem?documentId=\(n)"
+            x.received = String(format: "%02d/%02d/%d 08:%02d", n % 28 + 1, n / 28 % 12 + 1, 2010 + n / 336, n % 60)
+            x.unread = unread; x.viewed = !unread
+            return x
+        }
+    }
+
+    func testOnlyNewPartIsLoadedNextTime() {
+        let base = many(0..<6800)
+        var first = ListSync(.docIn)
+        first.add(Array(base.prefix(200)), total: 6800)
+        XCTAssertFalse(first.isUpToDate, "chưa có gì thì phải tải hết")
+
+        // Hai văn bản mới, chưa xem, đứng trước; tổng số khớp ngay ở trang đầu.
+        var next = ListSync(.docIn, base: base)
+        next.add(many(6800..<6802, unread: true) + base.suffix(198), total: 6802)
+        XCTAssertTrue(next.isUpToDate)
+        XCTAssertEqual(next.updated.count, 6802)
+        XCTAssertEqual(next.updated.first?.no, "6801")
+
+        // Còn thiếu so với tổng số thì đọc tiếp.
+        var more = ListSync(.docIn, base: base)
+        more.add(Array(base.prefix(200)), total: 6805)
+        XCTAssertFalse(more.isUpToDate)
+    }
+
+    func testDocumentViewedElsewhereLosesUnreadMark() {
+        let base = many(0..<300) + many(300..<303, unread: true)
+        // Trên eGov chỉ còn 300 và 301 chưa xem, rồi tới văn bản đã xem mới hơn.
+        var sync = ListSync(.docIn, base: base)
+        sync.add(many(300..<302, unread: true).reversed() + many(302..<303) + many(200..<300).reversed(), total: 303)
+        XCTAssertEqual(sync.updated.filter(\.unread).map(\.no).sorted(), ["300", "301"])
+
+        var old = base
+        old[0].unread = true
+        var other = ListSync(.docIn, base: old)
+        other.add(many(300..<302, unread: true).reversed() + many(302..<303) + many(200..<300).reversed(), total: 303)
+        XCTAssertFalse(other.updated.contains { $0.no == "0" && $0.unread })
+    }
+
+    func testSevenThousandDocumentsStayFast() {
+        let items = many(0..<7000).shuffled()
+        let start = Date()
+        var merger = ItemMerger(.docIn)
+        for i in stride(from: 0, to: 7000, by: 200) { merger.add(Array(items[i..<i + 200])) }
+        let sorted = merger.items.newestFirst
+        let mergeTime = Date().timeIntervalSince(start)
+        XCTAssertEqual(sorted.count, 7000)
+        XCTAssertTrue(sorted.isNewestFirst)
+        let found = ShownDocs(sorted, query: "trich yeu 6999", field: .all, filter: .all)
+        XCTAssertEqual(found.items.map(\.no), ["6999"])
+        let time = Date().timeIntervalSince(start)
+        print("7000 văn bản: gộp và xếp \(mergeTime) giây, cả tìm \(time) giây")
+        XCTAssertLessThan(time, 3)
+    }
+
     func testNewestFirstAndFieldSearch() {
         func d(_ no: String, _ day: String) -> Item { var x = doc(no); x.issued = day; x.serial = "S" + no; return x }
         let items = [d("a", "02/01/2030"), d("b", ""), d("c", "31/12/2029"), d("d", "02/01/2030 09:30"), d("e", "02/01/2030")]

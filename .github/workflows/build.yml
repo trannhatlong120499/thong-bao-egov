@@ -75,6 +75,9 @@ jobs:
           xcrun simctl launch --terminate-running-process "$SIM" com.canhan.thongbaoegov -demo -tab docIn -doc 0 -full
           sleep 9
           xcrun simctl io "$SIM" screenshot shots/full.png
+          xcrun simctl launch --terminate-running-process "$SIM" com.canhan.thongbaoegov -demo -tab docIn -loading
+          sleep 6
+          xcrun simctl io "$SIM" screenshot shots/loading.png
           xcrun simctl ui "$SIM" appearance dark
           xcrun simctl launch --terminate-running-process "$SIM" com.canhan.thongbaoegov -demo -tab docIn
           sleep 6

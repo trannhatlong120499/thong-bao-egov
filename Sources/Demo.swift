@@ -9,6 +9,7 @@ enum Demo {
     }
 
     static var showInfo: Bool { openFile == 9 }
+    static var showLoading: Bool { ProcessInfo.processInfo.arguments.contains("-loading") }
     static var showFull: Bool { ProcessInfo.processInfo.arguments.contains("-full") }
 
     static var openFile: Int? {

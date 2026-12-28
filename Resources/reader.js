@@ -120,9 +120,11 @@ function readPage(path) {
   };
 }
 
-function goNextPage(path) {
+// Chỉ bấm khi đang ở đúng trang `after`, để gọi lại sau khi quá giờ không nhảy cóc trang.
+function goNextPage(path, after) {
   const box = location.pathname === path && docTable();
-  const a = box && nextLink(box);
+  const active = box && box.querySelector('.pagination li.active');
+  const a = active && parseInt(active.textContent, 10) === after && nextLink(box);
   if (a) a.click();
   return !!a;
 }

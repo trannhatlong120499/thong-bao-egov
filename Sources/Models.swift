@@ -95,17 +95,27 @@ struct Item: Codable, Hashable {
 
     /// Như trên, kèm giờ phút nếu trang có ghi: yyyymmddHHMM.
     var sortKey: Int? {
-        for text in [received, issued] {
-            guard let r = text.range(of: #"\d{1,2}/\d{1,2}/\d{4}"#, options: .regularExpression) else { continue }
-            let p = text[r].split(separator: "/").compactMap { Int($0) }
-            var time = 0
-            if let t = text.range(of: #"\d{1,2}:\d{2}"#, options: .regularExpression) {
-                let q = text[t].split(separator: ":").compactMap { Int($0) }
-                time = q[0] * 100 + q[1]
-            }
-            return (p[2] * 10000 + p[1] * 100 + p[0]) * 10000 + time
-        }
+        for text in [received, issued] { if let key = Item.dateKey(text) { return key } }
         return nil
+    }
+
+    /// Đọc "20/01/2030 08:05" bằng một lượt quét, vì phải làm cho hàng nghìn văn bản.
+    private static func dateKey(_ text: String) -> Int? {
+        var a = 0, b = 0, number = 0, digits = 0
+        // Dấu đứng ngay trước số đang đọc và trước số liền trước nó.
+        var mark: UInt8 = 0, markBefore: UInt8 = 0
+        var day: Int?, time = 0, hasTime = false
+        func isDigit(_ c: UInt8) -> Bool { c >= 48 && c <= 57 }
+        for c in Array(text.utf8) + [32] {
+            if isDigit(c) { number = min(number * 10 + Int(c) - 48, 99_999_999); digits += 1; continue }
+            if digits > 0 {
+                if mark == 47, markBefore == 47, digits == 4, day == nil { day = number * 10000 + b * 100 + a }
+                if mark == 58, !hasTime { time = b * 100 + number; hasTime = true }
+                a = b; b = number; markBefore = mark; mark = c
+            } else { mark = 0; markBefore = 0 }
+            number = 0; digits = 0
+        }
+        return day.map { $0 * 10000 + time }
     }
 
     /// Giờ bắt đầu theo giờ Việt Nam; nil nếu trang không ghi rõ ngày giờ.
@@ -149,9 +159,11 @@ struct Item: Codable, Hashable {
 }
 
 extension String {
+    private static let vietnamese = Locale(identifier: "vi_VN")
+
     /// Bỏ dấu và chữ hoa để gõ "van ban" vẫn tìm ra "Văn bản".
     var searchFolded: String {
-        folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "vi_VN"))
+        folding(options: [.diacriticInsensitive, .caseInsensitive], locale: String.vietnamese)
             .replacingOccurrences(of: "đ", with: "d")
             .replacingOccurrences(of: "Đ", with: "d")
     }

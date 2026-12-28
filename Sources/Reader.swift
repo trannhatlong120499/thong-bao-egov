@@ -114,10 +114,10 @@ final class Reader: NSObject, WKNavigationDelegate {
     func nextPage(_ kind: SourceKind, after page: Int) async throws -> PageResult {
         try await ensureInWindow()
         failure = nil
-        _ = await evaluate(wrap("goNextPage(\"\(kind.path)\")"))
+        _ = await evaluate(wrap("goNextPage(\"\(kind.path)\", \(page))"))
         // Số trang đổi trước khi dữ liệu về, nên phải chờ cả các dòng đổi.
         let before = shown
-        return remember(try await poll("readPage(\"\(kind.path)\")", limit: 30, every: 0.5) {
+        return remember(try await poll("readPage(\"\(kind.path)\")", limit: 30, every: 0.25) {
             $0.page == page + 1 && $0.items?.isEmpty == false && $0.items != before ? 2 : nil
         })
     }

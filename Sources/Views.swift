@@ -269,6 +269,12 @@ struct StatusScreen: View {
                         Link("Mở Cài đặt để bật", destination: url)
                     }
                 }
+                Section {
+                    Button("Tải lại toàn bộ văn bản") {
+                        model.reloadEverything()
+                        dismiss()
+                    }
+                } footer: { Text("Bình thường app chỉ tải phần mới và tự tải lại hết mỗi tuần. Dùng khi thấy danh sách thiếu hoặc sai.") }
                 Section("Tài khoản") {
                     Button("Mở trang đăng nhập eGov") {
                         dismiss()
