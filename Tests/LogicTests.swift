@@ -47,6 +47,14 @@ final class LogicTests: XCTestCase {
         XCTAssertEqual(Snapshot.merge(old: next, items: (1...201).map { doc("\($0)") }, kind: .docOut, now: Date()).fresh.count, 1)
     }
 
+    func testReturningWithinTenMinutesDoesNotCheckAgain() {
+        let last = date("2030-01-01T08:00:00Z")
+        XCTAssertTrue(AppModel.isDue(last: nil, now: last))
+        XCTAssertFalse(AppModel.isDue(last: last, now: last.addingTimeInterval(9 * 60 + 59)))
+        XCTAssertTrue(AppModel.isDue(last: last, now: last.addingTimeInterval(10 * 60)))
+        XCTAssertTrue(AppModel.isDue(last: last, now: last.addingTimeInterval(-60)))
+    }
+
     func testMeetingTimeLeftAndUrgency() {
         var x = meeting("2030-01-03", "08:00")
         x.end = "09:30"

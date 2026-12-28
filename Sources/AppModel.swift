@@ -73,7 +73,17 @@ final class AppModel: ObservableObject {
         Storage.excludeWebKitFromBackup()
         guard !demo else { return }
         await Notifier.requestPermission()
+        // Lần trước bị lỗi hoặc hết phiên thì vẫn kiểm tra lại ngay.
+        guard Self.isDue(last: lastCheck, now: Date()) || data.needsLogin || !errors.isEmpty else { return }
         await checkAll()
+    }
+
+    /// Quay lại app trong vòng 10 phút thì dùng tiếp, không cập nhật. Vừa khởi động (`last` là nil) thì luôn cập nhật.
+    nonisolated static func isDue(last: Date?, now: Date) -> Bool {
+        guard let last else { return true }
+        let passed = now.timeIntervalSince(last)
+        // Âm là đồng hồ máy vừa bị chỉnh lùi.
+        return passed >= 10 * 60 || passed < 0
     }
 
     func checkAll() async {
