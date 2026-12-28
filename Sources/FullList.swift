@@ -40,8 +40,13 @@ final class FullList: ObservableObject {
     init(kind: SourceKind) { self.kind = kind }
 
     var isEmpty: Bool { items.isEmpty && !complete }
-    /// Tải toàn bộ lần đầu, chưa có gì đầy đủ để xem.
-    var firstLoad: Bool { busy && !complete && term.isEmpty }
+    /// Việc đang làm, để hiện khung tải.
+    var loadState: LoadState? {
+        guard busy else { return nil }
+        if !term.isEmpty { return LoadState(title: "Đang tìm trên eGov") }
+        guard loadingAll, loaded > 0 else { return LoadState(title: "Đang cập nhật \(kind.label.lowercased())", firstTime: !complete) }
+        return LoadState(title: "Đang tải \(kind.label.lowercased())", loaded: loaded, total: total, remaining: remaining, firstTime: !complete)
+    }
 
     /// Hiện danh sách đã lưu từ lần trước.
     func restore() async {
@@ -238,8 +243,6 @@ struct DocumentsScreen: View {
     @State private var filter = DocFilter.all
     /// nil khi chưa lọc xong lần đầu.
     @State private var shown: ShownDocs?
-    /// Xem phần đã tải trong lúc tải hết lần đầu.
-    @State private var preview = false
 
     init(kind: SourceKind) {
         self.kind = kind
@@ -282,42 +285,36 @@ struct DocumentsScreen: View {
             List {
                 NoticeSection(kind: kind)
                 Section {
-                    if list.firstLoad, !preview {
-                        LoadingCard(kind: kind, loaded: list.loaded, total: list.total, remaining: list.remaining) { preview = true }
-                            .listRowSeparator(.hidden)
-                        ForEach(0..<4, id: \.self) { _ in SkeletonRow() }
-                    } else {
-                        VStack(alignment: .leading, spacing: 10) {
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 8) {
-                                    chip("Tất cả", shown?.all ?? 0, .all)
-                                    chip("Chưa xem", shown?.unread ?? 0, .unread)
-                                    // Văn bản đi trên eGov không có cột cấp độ.
-                                    if (shown?.urgent ?? 0) > 0 || filter == .urgent { chip("Khẩn", shown?.urgent ?? 0, .urgent) }
-                                }
-                            }
-                            if list.loadingAll {
-                                LoadingBar(loaded: list.loaded, total: list.total, remaining: list.remaining)
-                            } else {
-                                StatusLine(kind: kind, busy: list.busy ? (list.term.isEmpty ? "Đang xem có gì mới…" : "Đang tìm trên eGov…") : nil,
-                                           count: list.term.isEmpty ? "" : "Kết quả tìm “\(list.term)” trên eGov")
+                    VStack(alignment: .leading, spacing: 10) {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                chip("Tất cả", shown?.all ?? 0, .all)
+                                chip("Chưa xem", shown?.unread ?? 0, .unread)
+                                // Văn bản đi trên eGov không có cột cấp độ.
+                                if (shown?.urgent ?? 0) > 0 || filter == .urgent { chip("Khẩn", shown?.urgent ?? 0, .urgent) }
                             }
                         }
-                        .listRowSeparator(.hidden)
-                        if isTyping, canSearchServer {
-                            Button { search() } label: { Label("Tìm “\(query)” trên eGov", systemImage: "magnifyingglass") }
+                        if list.loadingAll {
+                            LoadingBar(loaded: list.loaded, total: list.total, remaining: list.remaining)
+                        } else {
+                            StatusLine(kind: kind, busy: list.busy ? (list.term.isEmpty ? "Đang xem có gì mới…" : "Đang tìm trên eGov…") : nil,
+                                       count: list.term.isEmpty ? "" : "Kết quả tìm “\(list.term)” trên eGov")
                         }
-                        if let error = list.error {
-                            Label(error, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.orange)
-                            if list.needsLogin { Button("Đăng nhập eGov") { model.openLogin() } }
-                            Button("Thử lại") { Task { await list.reload() } }
-                        } else if let shown, shown.items.isEmpty, !list.busy {
-                            Text(emptyText(shown.all == 0)).foregroundStyle(.secondary)
-                        }
-                        ForEach(Array(items.enumerated()), id: \.offset) { _, item in
-                            NavigationLink(value: DocumentPage(item: item, kind: kind)) {
-                                DocRow(item: item, kind: kind, isNew: snapshot?.isNew(item, kind) ?? false)
-                            }
+                    }
+                    .listRowSeparator(.hidden)
+                    if isTyping, canSearchServer {
+                        Button { search() } label: { Label("Tìm “\(query)” trên eGov", systemImage: "magnifyingglass") }
+                    }
+                    if let error = list.error {
+                        Label(error, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.orange)
+                        if list.needsLogin { Button("Đăng nhập eGov") { model.openLogin() } }
+                        Button("Thử lại") { Task { await list.reload() } }
+                    } else if let shown, shown.items.isEmpty, !list.busy {
+                        Text(emptyText(shown.all == 0)).foregroundStyle(.secondary)
+                    }
+                    ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                        NavigationLink(value: DocumentPage(item: item, kind: kind)) {
+                            DocRow(item: item, kind: kind, isNew: snapshot?.isNew(item, kind) ?? false)
                         }
                     }
                 }
@@ -334,6 +331,9 @@ struct DocumentsScreen: View {
             .task(id: ShownKey(version: list.version, savedAt: snapshot?.updatedAt, query: query, term: list.term, field: field, filter: filter)) {
                 await refilter()
             }
+            .onChange(of: list.loadState) { model.loading[kind] = $0 }
+            // Đang đọc văn bản thì không phủ khung tải lên.
+            .onChange(of: path) { model.reading[kind] = !$0.isEmpty }
             .onChange(of: model.clearCount) { _ in list.reset() }
             .onChange(of: model.reloadCount) { _ in Task { await list.reload(everything: true) } }
             .topButtons(busy: list.busy) { await refresh() }

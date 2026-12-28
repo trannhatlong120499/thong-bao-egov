@@ -6,6 +6,9 @@ struct RootView: View {
     @Environment(\.scenePhase) private var phase
     @State private var wasInBackground = true
     @State private var checkAfterLogin = false
+    /// Khung tải đang hiện; giữ thêm một nhịp để không nháy giữa hai bước.
+    @State private var overlay: LoadState?
+    @State private var overlayHidden = false
 
     var body: some View {
         ZStack {
@@ -18,7 +21,17 @@ struct RootView: View {
                 }
             }
             .background(Color(.systemBackground).ignoresSafeArea())
+            .accessibilityHidden(overlay != nil)
+            if let overlay {
+                LoadingOverlay(state: overlay, icon: (model.checking ?? model.tab).icon, checking: model.checking) {
+                    overlayHidden = true
+                    withAnimation { self.overlay = nil }
+                }
+                .transition(.opacity.combined(with: .scale(scale: 1.04)))
+                .zIndex(1)
+            }
         }
+        .task(id: model.overlay) { await updateOverlay(model.overlay) }
         .onAppear { phaseChanged(phase) }
         .onChange(of: phase) { phaseChanged($0) }
         .alert("Phiên đăng nhập đã hết", isPresented: $model.askLogin) {
@@ -34,6 +47,22 @@ struct RootView: View {
         }) {
             LoginView { checkAfterLogin = true }
         }
+    }
+
+    private func updateOverlay(_ state: LoadState?) async {
+        if let state {
+            guard !overlayHidden else { return }
+            if overlay == nil {
+                // Bàn phím nằm trên mọi lớp phủ nên phải cất đi.
+                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                withAnimation(.easeOut(duration: 0.25)) { overlay = state }
+            } else { overlay = state }
+            return
+        }
+        try? await Task.sleep(nanoseconds: model.reading[model.tab] == true ? 0 : 500_000_000)
+        guard !Task.isCancelled else { return }
+        overlayHidden = false
+        withAnimation(.easeOut(duration: 0.3)) { overlay = nil }
     }
 
     @ViewBuilder private func screen(_ kind: SourceKind) -> some View {

@@ -10,6 +10,11 @@ final class AppModel: ObservableObject {
 
     @Published private(set) var data = SavedData()
     @Published private(set) var progress: String?
+    /// Danh sách đang đọc ở lượt kiểm tra.
+    @Published private(set) var checking: SourceKind?
+    /// Danh sách đầy đủ của từng tab đang tải gì, và tab nào đang mở một văn bản.
+    @Published var loading: [SourceKind: LoadState] = [:]
+    @Published var reading: [SourceKind: Bool] = [:]
     @Published private(set) var errors: [SourceKind: String] = [:]
     @Published private(set) var storageError: String?
     /// Lần kiểm tra xong gần nhất từ khi mở app; danh sách đầy đủ đợi mốc này mới tải,
@@ -94,10 +99,11 @@ final class AppModel: ObservableObject {
             self?.running?.task.cancel()
             self?.releaseHold()
         }
-        defer { releaseHold(); progress = nil }
+        defer { releaseHold(); progress = nil; checking = nil }
 
         for kind in Self.fullOrder {
             progress = "Đang đọc \(kind.label)…"
+            checking = kind
             do {
                 await store(kind, try await reader.read(kind))
             } catch is CancellationError {
@@ -110,6 +116,13 @@ final class AppModel: ObservableObject {
             }
         }
         lastCheck = Date()
+    }
+
+    /// Việc cần phủ khung tải ở tab đang mở; nil thì cho thao tác bình thường.
+    var overlay: LoadState? {
+        guard !showLogin, !askLogin, reading[tab] != true else { return nil }
+        if progress != nil { return LoadState(title: "Đang cập nhật từ eGov") }
+        return loading[tab]
     }
 
     private func releaseHold() {
@@ -266,6 +279,7 @@ final class AppModel: ObservableObject {
         }
         data.runs = [BackgroundRun(end: Date(), kind: .docIn, result: "Xong: 2 mục, 1 mới")]
         let args = ProcessInfo.processInfo.arguments
+        if args.contains("-checking") { progress = "Đang đọc…"; checking = .docIn }
         if let i = args.firstIndex(of: "-tab"), i + 1 < args.count { tab = SourceKind(rawValue: args[i + 1]) ?? .docIn }
     }
     #endif
