@@ -139,10 +139,17 @@ struct DocumentScreen: View {
     @StateObject private var model: DocumentModel
     @State private var pane = Demo.showInfo ? Pane.info : Pane.content
     @State private var showWeb: Bool
+    /// Đọc toàn màn hình: ẩn mọi thứ trừ nội dung tệp.
+    @State private var full = Demo.showFull
+    @State private var wholeTitle = false
+    /// Tăng mỗi lần bấm Tìm trong tệp.
+    @State private var find = 0
     private let page: DocumentPage
+    private let onRead: () -> Void
 
-    init(page: DocumentPage) {
+    init(page: DocumentPage, onRead: @escaping () -> Void = {}) {
         self.page = page
+        self.onRead = onRead
         var web: WebPage?
         #if DEBUG
         if let html = Demo.detailHTML {
@@ -169,6 +176,8 @@ struct DocumentScreen: View {
         .navigationTitle(page.item.no.isEmpty ? "Văn bản" : page.item.no)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
+        .toolbar(full ? .hidden : .visible, for: .navigationBar)
+        .statusBarHidden(full)
         .toolbar {
             ToolbarItemGroup(placement: .navigationBarTrailing) {
                 if showWeb { WebControls(page: web) }
@@ -176,10 +185,20 @@ struct DocumentScreen: View {
                 if !showWeb, let file = model.currentFile {
                     ShareLink(item: file) { Label("Chia sẻ tệp", systemImage: "square.and.arrow.up") }
                 }
-                if page.item.documentURL != nil {
-                    Button { showWeb.toggle() } label: {
-                        Label(showWeb ? "Bản dễ đọc" : "Trang eGov", systemImage: showWeb ? "doc.plaintext" : "safari")
-                    }
+                if showWeb, page.item.documentURL != nil {
+                    Button { showWeb = false } label: { Label("Bản dễ đọc", systemImage: "doc.plaintext") }
+                } else if !showWeb {
+                    Menu {
+                        if let file = model.currentFile, pane == .content {
+                            Button { setFull(true) } label: { Label("Toàn màn hình", systemImage: "arrow.up.left.and.arrow.down.right") }
+                            if file.pathExtension.lowercased() == "pdf" {
+                                Button { find += 1 } label: { Label("Tìm trong tệp", systemImage: "doc.text.magnifyingglass") }
+                            }
+                        }
+                        if page.item.documentURL != nil {
+                            Button { showWeb = true } label: { Label("Mở trang eGov", systemImage: "safari") }
+                        }
+                    } label: { Label("Thêm", systemImage: "ellipsis.circle") }
                 }
             }
         }
@@ -187,27 +206,51 @@ struct DocumentScreen: View {
         .quickLookPreview($web.file)
         .onDisappear { WebPage.deleteFiles() }
         .task(id: showWeb) { if !showWeb { await model.load() } }
+        .onChange(of: model.detail) { if $0 != nil { onRead() } }
         .onChange(of: model.selected) { _ in Task { await model.openSelected() } }
     }
 
     private var native: some View {
         VStack(spacing: 0) {
-            Picker("Phần", selection: $pane) {
-                Text("Nội dung").tag(Pane.content)
-                Text("Thông tin").tag(Pane.info)
+            if !full {
+                if !page.item.title.isEmpty {
+                    // Chạm để xem trọn trích yếu.
+                    Text(page.item.title).font(.subheadline.weight(.medium)).lineLimit(wholeTitle ? nil : 2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                        .onTapGesture { withAnimation { wholeTitle.toggle() } }
+                        .padding(.horizontal)
+                        .padding(.top, 6)
+                }
+                Picker("Phần", selection: $pane) {
+                    Text("Nội dung").tag(Pane.content)
+                    Text("Thông tin").tag(Pane.info)
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal)
+                .padding(.vertical, 8)
             }
-            .pickerStyle(.segmented)
-            .padding(.horizontal)
-            .padding(.vertical, 8)
             if pane == .content { content } else { info }
         }
+        .overlay(alignment: .topTrailing) {
+            if full {
+                Button { setFull(false) } label: {
+                    Image(systemName: "arrow.down.right.and.arrow.up.left").font(.body.weight(.semibold))
+                        .frame(width: 44, height: 44).background(.regularMaterial, in: Circle())
+                }
+                .accessibilityLabel("Thoát toàn màn hình")
+                .padding(12)
+            }
+        }
     }
+
+    private func setFull(_ on: Bool) { withAnimation(.easeInOut(duration: 0.2)) { full = on } }
 
     // MARK: Nội dung tệp
 
     @ViewBuilder private var content: some View {
         let files = model.detail?.files ?? []
-        if files.count > 1 {
+        if files.count > 1, !full {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     ForEach(files.indices, id: \.self) { i in
@@ -225,7 +268,7 @@ struct DocumentScreen: View {
                 .padding(.bottom, 8)
             }
         }
-        Divider()
+        if !full { Divider() }
         if let error = model.error {
             problem(error) {
                 if model.needsLogin { Button("Đăng nhập eGov") { app.openLogin() } }
@@ -238,7 +281,7 @@ struct DocumentScreen: View {
         } else {
             switch model.files[model.selected] {
             case .ready(let url):
-                FileView(url: url).id(url).ignoresSafeArea(edges: .bottom)
+                FileView(url: url, find: find) { setFull(!full) }.id(url).ignoresSafeArea(edges: .bottom)
             case .failed(let message):
                 problem(message) { Button("Thử lại") { Task { await model.openSelected(again: true) } } }
             default:
@@ -315,10 +358,12 @@ private struct WebControls: View {
 /// PDF dùng PDFKit; Word, Excel, PowerPoint, ảnh… dùng Quick Look có sẵn của iOS.
 struct FileView: View {
     let url: URL
+    var find = 0
+    var onTap: () -> Void = {}
 
     var body: some View {
         if url.pathExtension.lowercased() == "pdf" {
-            PDFFile(url: url)
+            PDFFile(url: url, find: find, onTap: onTap)
         } else if QLPreviewController.canPreview(url as NSURL) {
             QuickLookFile(url: url)
         } else {
@@ -334,11 +379,13 @@ struct FileView: View {
 
 private struct PDFFile: View {
     let url: URL
+    let find: Int
+    let onTap: () -> Void
     @State private var page = 1
     @State private var count = 0
 
     var body: some View {
-        PDFPages(url: url, page: $page, count: $count)
+        PDFPages(url: url, find: find, onTap: onTap, page: $page, count: $count)
             .overlay(alignment: .bottom) {
                 if count > 1 {
                     Text("\(page) / \(count)").font(.footnote.monospacedDigit())
@@ -353,6 +400,8 @@ private struct PDFFile: View {
 
 private struct PDFPages: UIViewRepresentable {
     let url: URL
+    let find: Int
+    let onTap: () -> Void
     @Binding var page: Int
     @Binding var count: Int
 
@@ -366,6 +415,17 @@ private struct PDFPages: UIViewRepresentable {
         view.backgroundColor = .secondarySystemBackground
         view.document = PDFDocument(url: url)
         view.autoScales = true
+        view.isFindInteractionEnabled = true
+        let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tapped))
+        let twice = UITapGestureRecognizer(target: nil, action: nil)
+        twice.numberOfTapsRequired = 2
+        for gesture in [tap, twice] {
+            gesture.delegate = context.coordinator
+            gesture.cancelsTouchesInView = false
+            view.addGestureRecognizer(gesture)
+        }
+        // Chạm hai lần là phóng to của PDFKit, không phải ẩn hiện các nút.
+        tap.require(toFail: twice)
         NotificationCenter.default.addObserver(context.coordinator, selector: #selector(Coordinator.moved(_:)),
                                                name: .PDFViewPageChanged, object: view)
         let total = view.document?.pageCount ?? 0
@@ -373,11 +433,21 @@ private struct PDFPages: UIViewRepresentable {
         return view
     }
 
-    func updateUIView(_ view: PDFView, context: Context) {}
+    func updateUIView(_ view: PDFView, context: Context) {
+        let last = context.coordinator.parent.find
+        context.coordinator.parent = self
+        if find != last {
+            DispatchQueue.main.async { view.findInteraction.presentFindNavigator(showingReplace: false) }
+        }
+    }
 
-    final class Coordinator: NSObject {
-        private let parent: PDFPages
-        init(_ parent: PDFPages) { self.parent = parent }
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        fileprivate var parent: PDFPages
+        fileprivate init(_ parent: PDFPages) { self.parent = parent }
+
+        @objc func tapped() { parent.onTap() }
+
+        func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
 
         @objc func moved(_ note: Notification) {
             guard let view = note.object as? PDFView, let current = view.currentPage,

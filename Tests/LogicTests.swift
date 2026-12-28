@@ -47,6 +47,21 @@ final class LogicTests: XCTestCase {
         XCTAssertEqual(Snapshot.merge(old: next, items: (1...201).map { doc("\($0)") }, kind: .docOut, now: Date()).fresh.count, 1)
     }
 
+    func testMeetingTimeLeftAndUrgency() {
+        var x = meeting("2030-01-03", "08:00")
+        x.end = "09:30"
+        func left(_ s: String) -> String? { x.timeLeft(now: date(s)) }
+        XCTAssertEqual(left("2030-01-03T00:15:00Z"), "Còn 45 phút")
+        XCTAssertEqual(left("2030-01-02T22:30:00Z"), "Còn 2 giờ 30 phút")
+        XCTAssertEqual(left("2030-01-01T00:00:00Z"), "Còn 2 ngày")
+        XCTAssertEqual(left("2030-01-03T02:00:00Z"), "Đang diễn ra")
+        XCTAssertNil(left("2030-01-03T02:30:00Z"))
+        var d = doc("1")
+        XCTAssertFalse(d.isUrgent)
+        d.urgency = "Thường"; XCTAssertFalse(d.isUrgent)
+        d.urgency = "Hỏa tốc"; XCTAssertTrue(d.isUrgent)
+    }
+
     func testNewestFirstAndFieldSearch() {
         func d(_ no: String, _ day: String) -> Item { var x = doc(no); x.issued = day; x.serial = "S" + no; return x }
         let items = [d("a", "02/01/2030"), d("b", ""), d("c", "31/12/2029"), d("d", "02/01/2030 09:30"), d("e", "02/01/2030")]

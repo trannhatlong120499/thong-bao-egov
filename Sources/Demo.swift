@@ -9,6 +9,7 @@ enum Demo {
     }
 
     static var showInfo: Bool { openFile == 9 }
+    static var showFull: Bool { ProcessInfo.processInfo.arguments.contains("-full") }
 
     static var openFile: Int? {
         let args = ProcessInfo.processInfo.arguments
@@ -44,5 +45,6 @@ enum Demo {
     #else
     static let detailHTML: String? = nil
     static let showInfo = false
+    static let showFull = false
     #endif
 }

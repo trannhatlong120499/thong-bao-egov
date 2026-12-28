@@ -116,6 +116,23 @@ struct Item: Codable, Hashable {
         return EGov.calendar.date(from: DateComponents(year: d[0], month: d[1], day: d[2], hour: t[0], minute: t[1]))
     }
 
+    /// Khẩn, thượng khẩn, hoả tốc…
+    var isUrgent: Bool { !["", "thường", "bình thường"].contains(urgency.lowercased()) }
+
+    /// "Đang diễn ra", "Còn 45 phút"…; nil nếu đã qua hoặc không rõ giờ.
+    func timeLeft(now: Date) -> String? {
+        guard let startDate else { return nil }
+        let minutes = Int((startDate.timeIntervalSince(now) / 60).rounded(.up))
+        if minutes <= 0 {
+            var last = self
+            last.start = end
+            return (last.startDate ?? startDate.addingTimeInterval(3600)) > now ? "Đang diễn ra" : nil
+        }
+        if minutes < 60 { return "Còn \(minutes) phút" }
+        if minutes < 24 * 60 { return "Còn \(minutes / 60) giờ" + (minutes % 60 > 0 ? " \(minutes % 60) phút" : "") }
+        return "Còn \(minutes / (24 * 60)) ngày"
+    }
+
     func matches(_ query: String, field: SearchField = .all) -> Bool {
         let words = query.searchFolded.split(separator: " ")
         guard !words.isEmpty else { return true }

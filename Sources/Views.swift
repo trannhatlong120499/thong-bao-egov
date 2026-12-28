@@ -64,22 +64,27 @@ struct MeetingsScreen: View {
 
     var body: some View {
         NavigationStack {
-            List {
-                CheckSection(kind: .meeting)
+            // Mỗi phút tính lại cuộc họp sắp tới và thời gian còn lại.
+            TimelineView(.periodic(from: .now, by: 60)) { context in
+                let next = items.filter { $0.timeLeft(now: context.date) != nil }.min { $0.startDate! < $1.startDate! }
                 let days = Dictionary(grouping: items, by: \.date).sorted { $0.key < $1.key }
-                ForEach(days, id: \.key) { day in
-                    Section(day.key.isEmpty ? "Chưa rõ ngày" : day.key.dayTitle) {
-                        ForEach(Array(day.value.sorted { $0.start < $1.start }.enumerated()), id: \.offset) { _, item in
-                            MeetingRow(item: item, isNew: snapshot?.isNew(item, .meeting) ?? false)
+                List {
+                    NoticeSection(kind: .meeting)
+                    Section {} footer: { StatusLine(kind: .meeting, count: items.isEmpty ? "" : "\(items.count) cuộc họp") }
+                    ForEach(days, id: \.key) { day in
+                        Section(day.key.isEmpty ? "Chưa rõ ngày" : day.key.dayTitle) {
+                            ForEach(Array(day.value.sorted { $0.start < $1.start }.enumerated()), id: \.offset) { _, item in
+                                MeetingRow(item: item, isNew: snapshot?.isNew(item, .meeting) ?? false, isNext: item == next, now: context.date)
+                            }
                         }
                     }
+                    if items.isEmpty { Text(emptyText).foregroundStyle(.secondary) }
                 }
-                if items.isEmpty { Text(emptyText).foregroundStyle(.secondary) }
             }
             .navigationTitle(SourceKind.meeting.label)
             .searchable(text: $query, prompt: "Tìm kiếm")
             .refreshable { await model.checkAll() }
-            .statusButton()
+            .topButtons { await model.checkAll() }
         }
     }
 
@@ -89,41 +94,64 @@ struct MeetingsScreen: View {
     }
 }
 
-/// Đầu mỗi tab: đăng nhập lại, Kiểm tra ngay, lỗi và giờ cập nhật.
-struct CheckSection: View {
+/// Chỉ hiện khi có việc cần người dùng để ý: phải đăng nhập lại hoặc đọc bị lỗi.
+struct NoticeSection: View {
     @EnvironmentObject private var model: AppModel
     let kind: SourceKind
 
     var body: some View {
-        Section {
-            if model.data.needsLogin {
-                Button { model.openLogin() } label: {
-                    Label("Cần đăng nhập eGov", systemImage: "person.crop.circle.badge.exclamationmark")
+        let error = model.errors[kind] ?? model.storageError
+        if model.data.needsLogin || error != nil {
+            Section {
+                if model.data.needsLogin {
+                    Button { model.openLogin() } label: {
+                        Label("Phiên đã hết. Chạm để đăng nhập lại", systemImage: "person.crop.circle.badge.exclamationmark")
+                    }
+                    .tint(.red)
                 }
-                .tint(.red)
-            }
-            Button { Task { await model.checkAll() } } label: {
-                HStack {
-                    Label(model.progress ?? "Kiểm tra ngay", systemImage: "arrow.clockwise")
-                    if model.progress != nil { Spacer(); ProgressView() }
+                if let error {
+                    Label(error, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.orange)
                 }
             }
-            .disabled(model.progress != nil)
-            if let error = model.errors[kind] ?? model.storageError {
-                Label(error, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.orange)
-            }
-        } footer: {
-            Text("Cập nhật gần nhất: \(model.data.lists[kind.rawValue].map { $0.updatedAt.vietnamese } ?? "chưa có")")
         }
     }
 }
 
-private struct StatusButton: ViewModifier {
+/// Dòng nhỏ đầu danh sách: đang làm gì, hoặc có bao nhiêu mục và cập nhật lúc nào.
+struct StatusLine: View {
+    @EnvironmentObject private var model: AppModel
+    let kind: SourceKind
+    var busy: String?
+    let count: String
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if let text = busy ?? model.progress {
+                ProgressView().controlSize(.small)
+                Text(text)
+            } else {
+                Text([count, model.data.lists[kind.rawValue].map { "Cập nhật \($0.updatedAt.shortVietnamese)" } ?? "Chưa cập nhật"]
+                    .filter { !$0.isEmpty }.joined(separator: " · "))
+            }
+        }
+        .font(.footnote)
+        .foregroundStyle(.secondary)
+    }
+}
+
+/// Nút Kiểm tra ngay và Trạng thái trên góc.
+private struct TopButtons: ViewModifier {
+    @EnvironmentObject private var model: AppModel
     @State private var show = false
+    let busy: Bool
+    let refresh: () async -> Void
+
     func body(content: Content) -> some View {
         content
             .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
+                ToolbarItemGroup(placement: .navigationBarTrailing) {
+                    Button { Task { await refresh() } } label: { Label("Kiểm tra ngay", systemImage: "arrow.clockwise") }
+                        .disabled(busy || model.progress != nil)
                     Button { show = true } label: { Label("Trạng thái", systemImage: "gearshape") }
                 }
             }
@@ -132,14 +160,19 @@ private struct StatusButton: ViewModifier {
 }
 
 extension View {
-    func statusButton() -> some View { modifier(StatusButton()) }
+    func topButtons(busy: Bool = false, refresh: @escaping () async -> Void) -> some View {
+        modifier(TopButtons(busy: busy, refresh: refresh))
+    }
 }
 
-private struct NewBadge: View {
+private struct Badge: View {
+    let text: String
+    let color: Color
     var body: some View {
-        Text("Mới").font(.caption2.bold()).foregroundStyle(.white)
+        Text(text).font(.caption2.bold()).foregroundStyle(color)
             .padding(.horizontal, 6).padding(.vertical, 2)
-            .background(Color.red, in: Capsule())
+            .background(color.opacity(0.15), in: Capsule())
+            .fixedSize()
     }
 }
 
@@ -153,33 +186,42 @@ private struct Detail: View {
     }
 }
 
+/// Một văn bản: chưa xem thì chấm xanh và in đậm, như ứng dụng Mail.
 struct DocRow: View {
     let item: Item
+    let kind: SourceKind
     let isNew: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack {
-                Text(item.no.isEmpty ? "Chưa có số" : item.no).font(.headline)
-                Spacer()
-                if item.secret { Image(systemName: "lock.fill").foregroundStyle(.red).accessibilityLabel("Mật") }
-                if item.unread { Text("Chưa xem").font(.caption2.bold()).foregroundStyle(.blue) }
-                if isNew { NewBadge() }
-            }
-            Text(item.title).font(.subheadline)
-            Detail(icon: "number", text: item.serial.isEmpty ? "" : "Số đi/đến: \(item.serial)")
-            Detail(icon: "building.2", text: item.from)
-            Detail(icon: "signature", text: [item.kind, item.signer].filter { !$0.isEmpty }.joined(separator: " · "))
-            Detail(icon: "calendar", text: dates)
-            if !["", "thường", "bình thường"].contains(item.urgency.lowercased()) {
-                Text(item.urgency).font(.caption.bold()).foregroundStyle(.orange)
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Circle().fill(item.unread ? Color.accentColor : .clear).frame(width: 9, height: 9)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(item.no.isEmpty ? "Chưa có số" : item.no)
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(Color.accentColor).lineLimit(1)
+                    if isNew { Badge(text: "Mới", color: .red) }
+                    if item.isUrgent { Badge(text: item.urgency, color: .orange) }
+                    if item.secret { Image(systemName: "lock.fill").font(.caption).foregroundStyle(.red).accessibilityLabel("Mật") }
+                    Spacer(minLength: 4)
+                    Text(day).font(.footnote).foregroundStyle(.secondary).fixedSize()
+                }
+                Text(item.title).font(.body.weight(item.unread ? .semibold : .regular)).lineLimit(3)
+                if !details.isEmpty { Text(details).font(.footnote).foregroundStyle(.secondary).lineLimit(1) }
             }
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, 4)
+        .accessibilityElement(children: .combine)
+        .accessibilityValue(item.unread ? "Chưa xem" : "")
     }
 
-    private var dates: String {
-        [item.issued.isEmpty ? "" : "Ban hành \(item.issued)", item.received.isEmpty ? "" : "Nhận \(item.received)"]
+    /// Đúng ngày dùng để xếp: ngày nhận, không có thì ngày ban hành.
+    private var day: String {
+        String((item.received.isEmpty ? item.issued : item.received).split(separator: " ").first { $0.contains("/") } ?? "")
+    }
+
+    private var details: String {
+        [item.serial.isEmpty ? "" : "\(SearchField.serial.label(kind)) \(item.serial)", item.from, item.kind, item.signer]
             .filter { !$0.isEmpty }.joined(separator: " · ")
     }
 }
@@ -187,21 +229,26 @@ struct DocRow: View {
 private struct MeetingRow: View {
     let item: Item
     let isNew: Bool
+    let isNext: Bool
+    let now: Date
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            HStack {
-                Text(item.end.isEmpty ? item.start : "\(item.start) – \(item.end)").font(.headline)
+            HStack(spacing: 6) {
+                Text(item.end.isEmpty ? item.start : "\(item.start) – \(item.end)")
+                    .font(.headline.monospacedDigit()).foregroundStyle(isNext ? Color.accentColor : .primary)
                 Spacer()
-                if isNew { NewBadge() }
+                if isNew { Badge(text: "Mới", color: .red) }
+                if isNext, let left = item.timeLeft(now: now) { Badge(text: left, color: .accentColor) }
             }
-            Text(item.title).font(.subheadline)
+            Text(item.title).font(.body.weight(isNext ? .semibold : .regular))
             Detail(icon: "mappin.and.ellipse", text: item.place)
             Detail(icon: "person", text: item.host)
             Detail(icon: "person.3", text: item.people)
         }
         .padding(.vertical, 2)
-        .opacity((item.startDate ?? .distantFuture) < Date() ? 0.5 : 1)
+        .opacity(item.startDate != nil && item.timeLeft(now: now) == nil ? 0.5 : 1)
+        .listRowBackground(isNext ? Color.accentColor.opacity(0.1) : nil)
     }
 }
 
@@ -275,6 +322,9 @@ struct StatusScreen: View {
 
 extension Date {
     var vietnamese: String { formatted(with: "HH:mm:ss dd/MM/yyyy") }
+
+    /// Hôm nay thì chỉ ghi giờ.
+    var shortVietnamese: String { formatted(with: EGov.calendar.isDateInToday(self) ? "HH:mm" : "HH:mm dd/MM") }
 
     func formatted(with format: String) -> String {
         let f = DateFormatter()

@@ -229,18 +229,30 @@ final class AppModel: ObservableObject {
     #if DEBUG
     /// Dữ liệu bịa để chụp ảnh giao diện.
     private func loadDemo() {
-        func doc(_ no: String, _ title: String, secret: Bool = false) -> Item {
+        func doc(_ n: Int, _ title: String, unread: Bool = false, urgency: String = "Thường", secret: Bool = false) -> Item {
             var x = Item()
-            x.no = no; x.title = secret ? "(Văn bản có độ mật, mở eGov để xem)" : title; x.secret = secret
-            x.issued = "02/01/2030"; x.serial = "15"; x.unread = secret; x.from = "Cơ quan Ví dụ"; x.kind = "Công văn"; x.signer = "Người Ký Mẫu"
+            x.no = String(format: "%02d/VD-TEST", n); x.title = secret ? "(Văn bản có độ mật, mở eGov để xem)" : title; x.secret = secret
+            x.issued = String(format: "%02d/01/2030", 20 - n); x.serial = "\(40 - n)"; x.unread = unread; x.viewed = !unread
+            x.urgency = urgency; x.from = "Cơ quan Ví dụ"; x.kind = "Công văn"; x.signer = "Người Ký Mẫu"
             return x
         }
-        var meet = Item()
-        meet.date = "2030-01-03"; meet.start = "08:00"; meet.end = "09:30"
-        meet.title = "Họp thử nghiệm giao diện"; meet.place = "Phòng họp mẫu"; meet.host = "Người Chủ Trì Mẫu"
-        let docs = [doc("01/VD-TEST", "V/v dữ liệu mẫu để kiểm tra giao diện, trích yếu dài hơn một dòng"),
-                    doc("02/VD-TEST", "", secret: true)]
-        for (kind, items) in [(SourceKind.docIn, docs), (.docOut, docs), (.meeting, [meet])] {
+        func meet(_ hours: Double, _ title: String) -> Item {
+            let start = Date().addingTimeInterval(hours * 3600)
+            var x = Item()
+            x.date = start.formatted(with: "yyyy-MM-dd"); x.start = start.formatted(with: "HH:mm")
+            x.end = start.addingTimeInterval(3600).formatted(with: "HH:mm")
+            x.title = title; x.place = "Phòng họp mẫu"; x.host = "Người Chủ Trì Mẫu"
+            return x
+        }
+        let docs = [doc(1, "V/v dữ liệu mẫu để kiểm tra giao diện, trích yếu dài hơn một dòng để xem cách xuống dòng", unread: true),
+                    doc(2, "Kế hoạch mẫu số hai", urgency: "Khẩn"),
+                    doc(3, "", unread: true, secret: true),
+                    doc(4, "Báo cáo mẫu về một nội dung bịa, dùng để thử danh sách có nhiều văn bản"),
+                    doc(5, "Thông báo mẫu số năm", unread: true, urgency: "Hỏa tốc"),
+                    doc(6, "Quyết định mẫu về việc ban hành một quy định không có thật, trích yếu rất dài để chắc chắn phải cắt bớt sau ba dòng khi hiện trên màn hình điện thoại, phần còn lại xem ở tab Thông tin"),
+                    doc(7, "Giấy mời mẫu số bảy")]
+        let meetings = [meet(-3, "Họp mẫu đã qua"), meet(1.4, "Họp thử nghiệm giao diện"), meet(26, "Họp mẫu ngày mai")]
+        for (kind, items) in [(SourceKind.docIn, docs), (.docOut, docs), (.meeting, meetings)] {
             var s = Snapshot(items: items)
             s.seen[items[0].key(kind)] = Date().timeIntervalSince1970
             data.lists[kind.rawValue] = s

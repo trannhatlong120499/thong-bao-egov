@@ -43,6 +43,15 @@ final class FullList: ObservableObject {
         total = max(total, items.count)
     }
 
+    /// Mở xem thì eGov tự ghi nhận đã xem; đổi ngay trên danh sách, khỏi tải lại.
+    func markViewed(_ item: Item) {
+        func mark(_ list: inout [Item]) {
+            for i in list.indices where list[i].listID(kind) == item.listID(kind) { list[i].unread = false; list[i].viewed = true }
+        }
+        mark(&items)
+        mark(&full)
+    }
+
     private func merged(_ old: [Item], _ more: [Item]) -> [Item] {
         var result = old
         var index: [String: Int] = [:]
@@ -148,6 +157,9 @@ struct DocumentsScreen: View {
     @State private var query = ""
     @State private var path: [DocumentPage] = []
     @State private var field = SearchField.all
+    @State private var filter = Filter.all
+
+    private enum Filter { case all, unread, urgent }
 
     init(kind: SourceKind) {
         self.kind = kind
@@ -165,53 +177,99 @@ struct DocumentsScreen: View {
         return !text.isEmpty && (text != list.term || field != list.field)
     }
 
-    private var items: [Item] {
+    /// Chưa tính nút lọc Chưa xem / Khẩn.
+    private var found: [Item] {
         // Trong lúc đợi eGov thì hiện ngay các văn bản đã lưu.
         let all = list.isEmpty && list.term.isEmpty ? (snapshot?.items ?? []).newestFirst : list.items
         return isTyping ? all.filter { $0.matches(query, field: field) } : all
     }
 
     var body: some View {
-        let items = items
+        let found = found
+        let unread = found.filter(\.unread), urgent = found.filter(\.isUrgent)
+        let items = filter == .unread ? unread : filter == .urgent ? urgent : found
         NavigationStack(path: $path) {
             List {
-                CheckSection(kind: kind)
-                if list.busy || list.error != nil || items.isEmpty { Section { status(items.isEmpty) } }
+                NoticeSection(kind: kind)
                 Section {
+                    VStack(alignment: .leading, spacing: 10) {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                chip("Tất cả", found.count, .all)
+                                chip("Chưa xem", unread.count, .unread)
+                                // Văn bản đi trên eGov không có cột cấp độ.
+                                if !urgent.isEmpty || filter == .urgent { chip("Khẩn", urgent.count, .urgent) }
+                            }
+                        }
+                        StatusLine(kind: kind, busy: busyText, count: list.term.isEmpty ? "" : "Kết quả tìm “\(list.term)” trên eGov")
+                    }
+                    .listRowSeparator(.hidden)
                     if isTyping, canSearchServer {
                         Button { search() } label: { Label("Tìm “\(query)” trên eGov", systemImage: "magnifyingglass") }
                     }
+                    if let error = list.error {
+                        Label(error, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.orange)
+                        if list.needsLogin { Button("Đăng nhập eGov") { model.openLogin() } }
+                        Button("Thử lại") { Task { await list.reload() } }
+                    } else if items.isEmpty, !list.busy {
+                        Text(emptyText(found.isEmpty)).foregroundStyle(.secondary)
+                    }
                     ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                         NavigationLink(value: DocumentPage(item: item, kind: kind)) {
-                            DocRow(item: item, isNew: snapshot?.isNew(item, kind) ?? false)
+                            DocRow(item: item, kind: kind, isNew: snapshot?.isNew(item, kind) ?? false)
                         }
                     }
-                } header: {
-                    if !list.isEmpty { Text(header(items.count)) }
                 }
             }
+            .listStyle(.plain)
             .background(ReaderHost(reader: list.reader).accessibilityHidden(true))
             .navigationTitle(kind.label)
             .searchable(text: $query, prompt: "Trích yếu, \(SearchField.serial.label(kind).lowercased()), số ký hiệu")
             .searchScopes($field) { ForEach(SearchField.allCases) { Text($0.label(kind)).tag($0) } }
             .onSubmit(of: .search) { search() }
             .onChange(of: query) { if $0.isEmpty, !list.term.isEmpty { Task { await list.search("", field) } } }
-            .refreshable {
-                await model.checkAll()
-                if !model.data.needsLogin { await list.reload() }
-            }
+            .refreshable { await refresh() }
             .task(id: model.lastCheck) { await checked() }
-            .statusButton()
+            .topButtons(busy: list.busy) { await refresh() }
             .onAppear {
                 if Demo.detailHTML != nil, path.isEmpty, let first = snapshot?.items.first { path = [DocumentPage(item: first, kind: kind)] }
             }
-            .navigationDestination(for: DocumentPage.self) { DocumentScreen(page: $0) }
+            .navigationDestination(for: DocumentPage.self) { page in
+                DocumentScreen(page: page) { list.markViewed(page.item) }
+            }
         }
     }
 
-    private func header(_ count: Int) -> String {
-        if isTyping { return "Khớp “\(query)”: \(count) văn bản" }
-        return (list.term.isEmpty ? "Tất cả văn bản" : "Kết quả tìm “\(list.term)”") + ": \(count)"
+    private func chip(_ title: String, _ count: Int, _ value: Filter) -> some View {
+        let on = filter == value
+        return Button { filter = value } label: {
+            Text("\(title) \(Text("\(count)").monospacedDigit())")
+                .font(.subheadline.weight(on ? .semibold : .regular))
+                .padding(.horizontal, 14).padding(.vertical, 8)
+                .foregroundStyle(on ? Color.white : Color.primary)
+                .background(on ? Color.accentColor : Color(.secondarySystemBackground), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    private var busyText: String? {
+        guard list.busy else { return nil }
+        return list.loaded > 0 ? "Đang tải \(list.loaded) / \(list.total) để xếp theo ngày…" : "Đang tải từ eGov…"
+    }
+
+    private func emptyText(_ nothingFound: Bool) -> String {
+        if !nothingFound { return filter == .unread ? "Đã xem hết." : "Không có văn bản khẩn." }
+        if isTyping { return "Không thấy văn bản nào khớp." }
+        if list.isEmpty, list.term.isEmpty {
+            return model.progress != nil ? "Kiểm tra xong sẽ tải toàn bộ văn bản." : "Chưa có dữ liệu. Đăng nhập eGov rồi kiểm tra."
+        }
+        return "Không có văn bản nào."
+    }
+
+    private func refresh() async {
+        await model.checkAll()
+        if !model.data.needsLogin { await list.reload() }
     }
 
     private func search() { if canSearchServer { Task { await list.search(query, field) } } }
@@ -219,26 +277,5 @@ struct DocumentsScreen: View {
     private func checked() async {
         guard model.lastCheck != nil else { return list.reset() }
         if !list.complete || list.error != nil { await list.reload() } else { list.absorb(snapshot?.items ?? []) }
-    }
-
-    @ViewBuilder private func status(_ isEmpty: Bool) -> some View {
-        if list.busy {
-            HStack {
-                ProgressView()
-                Text(list.loaded > 0 ? "Đang tải \(list.loaded) / \(list.total) văn bản để xếp theo ngày…" : "Đang tải từ eGov…")
-                    .foregroundStyle(.secondary)
-            }
-        } else if let error = list.error {
-            Label(error, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.orange)
-            if list.needsLogin { Button("Đăng nhập eGov") { model.openLogin() } }
-            Button("Thử lại") { Task { await list.reload() } }
-        } else if isTyping {
-            Text("Không thấy văn bản nào khớp.").foregroundStyle(.secondary)
-        } else if list.isEmpty, list.term.isEmpty {
-            Text(model.progress != nil ? "Kiểm tra xong sẽ tải toàn bộ văn bản." : "Chưa có dữ liệu. Đăng nhập eGov rồi kiểm tra.")
-                .foregroundStyle(.secondary)
-        } else {
-            Text("Không có văn bản nào.").foregroundStyle(.secondary)
-        }
     }
 }
