@@ -94,6 +94,7 @@ final class WebPage: NSObject, ObservableObject, WKNavigationDelegate, WKUIDeleg
     private var destinations: [ObjectIdentifier: URL] = [:]
     private var downloads: [WKDownload] = []
     private var waiting: CheckedContinuation<URL, Error>?
+    private var turn = 0
     /// Lần chuyển trang kế tiếp là tệp do app xin tải, không mở trong trang.
     private var expectFile = false
     private static let script = Bundle.main.url(forResource: "reader", withExtension: "js")
@@ -152,6 +153,8 @@ final class WebPage: NSObject, ObservableObject, WKNavigationDelegate, WKUIDeleg
         return try await withCheckedThrowingContinuation { continuation in
             waiting = continuation
             expectFile = true
+            turn += 1
+            let mine = turn
             Task {
                 guard await evaluate("String(downloadFile(\(index)))") == "true" else {
                     return finish(.failure(FileError(message: "Không thấy nút tải của tệp này trên eGov.")))
@@ -159,7 +162,7 @@ final class WebPage: NSObject, ObservableObject, WKNavigationDelegate, WKUIDeleg
                 // Không có lượt tải nào bắt đầu, hoặc tải quá lâu.
                 for second in 0..<90 {
                     try? await Task.sleep(nanoseconds: 1_000_000_000)
-                    guard waiting != nil else { return }
+                    guard waiting != nil, turn == mine else { return }
                     if second > 14, downloads.isEmpty { break }
                 }
                 finish(.failure(FileError(message: "eGov không trả về tệp.")))
@@ -179,12 +182,13 @@ final class WebPage: NSObject, ObservableObject, WKNavigationDelegate, WKUIDeleg
         const item = document.querySelector('.file-list')?.querySelectorAll('.file-item')[index];
         if (!item) return '';
         const app = () => [...document.querySelectorAll('iframe')].map((f) => { try { return f.contentWindow.PDFViewerApplication; } catch { return null; } }).find((a) => a && a.pdfDocument);
-        const before = app()?.pdfDocument, open = item.classList.contains('active');
+        const before = app()?.pdfDocument, open = item.classList.contains('is-active');
         if (!open) item.querySelector('.file-name-btn').click();
         for (let i = 0; i < 40; i++) {
           await new Promise((r) => setTimeout(r, 500));
           const doc = app()?.pdfDocument;
-          if (!doc || (!open && doc === before && index > 0)) continue;
+          // Chỉ nhận khi trang đã chuyển sang đúng tệp này, tránh lấy nhầm PDF của tệp khác.
+          if (!doc || !item.classList.contains('is-active') || (!open && doc === before)) continue;
           const bytes = await doc.getData();
           let text = '';
           for (let k = 0; k < bytes.length; k += 32768) text += String.fromCharCode.apply(null, bytes.subarray(k, k + 32768));

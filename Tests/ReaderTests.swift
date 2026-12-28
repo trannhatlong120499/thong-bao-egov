@@ -129,6 +129,36 @@ final class ReaderTests: XCTestCase {
         WebPage.deleteFiles()
     }
 
+    /// Nút tải hỏng thì lấy từ trình xem PDF, và phải đúng tệp đã chọn.
+    func testBrokenDownloadUsesTheRightPDFFromViewer() async throws {
+        let item = "<div class='file-item'><button class='file-name-btn'>x</button><a class='download-icon'>t</a></div>"
+        let web = WebPage(url: SourceKind.docIn.url, autoStart: false)
+        web.loadForTest("""
+        <div class="file-list">\(item)\(item)</div><iframe></iframe>
+        <script>
+        const items = [...document.querySelectorAll('.file-item')];
+        const open = (i) => {
+          items.forEach((x, k) => x.classList.toggle('is-active', k === i));
+          setTimeout(() => {
+            document.querySelector('iframe').contentWindow.PDFViewerApplication =
+              { pdfDocument: { getData: async () => new TextEncoder().encode('%PDF-' + i) } };
+          }, 1200);
+        };
+        items.forEach((x, i) => {
+          x.querySelector('button').onclick = () => open(i);
+          x.querySelector('a').href = URL.createObjectURL(new Blob(['<html>loi</html>']));
+        });
+        open(1);
+        </script>
+        """)
+        try await Task.sleep(nanoseconds: 3_000_000_000)
+        for index in [0, 1, 1] {
+            let url = try await web.downloadFile(index, type: "pdf")
+            XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "%PDF-\(index)")
+        }
+        WebPage.deleteFiles()
+    }
+
     func testErrorPageIsNotTreatedAsFile() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try Data("<html>lỗi</html>".utf8).write(to: url)

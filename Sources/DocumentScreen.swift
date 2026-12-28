@@ -117,7 +117,7 @@ struct DocumentScreen: View {
     @EnvironmentObject private var app: AppModel
     @StateObject private var web: WebPage
     @StateObject private var model: DocumentModel
-    @State private var pane = Pane.content
+    @State private var pane = Demo.showInfo ? Pane.info : Pane.content
     @State private var showWeb: Bool
     private let page: DocumentPage
 
