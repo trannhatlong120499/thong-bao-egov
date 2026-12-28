@@ -12,6 +12,9 @@ final class AppModel: ObservableObject {
     @Published private(set) var progress: String?
     @Published private(set) var errors: [SourceKind: String] = [:]
     @Published private(set) var storageError: String?
+    /// Lần kiểm tra xong gần nhất từ khi mở app; danh sách đầy đủ đợi mốc này mới tải,
+    /// để hai WebView không cùng gia hạn phiên đăng nhập một lúc.
+    @Published private(set) var lastCheck: Date?
     @Published var tab: SourceKind = .docIn
     @Published var showLogin = false
     @Published var askLogin = false
@@ -103,6 +106,7 @@ final class AppModel: ObservableObject {
                 errors[kind] = error.localizedDescription
             }
         }
+        lastCheck = Date()
     }
 
     private func releaseHold() {
@@ -213,6 +217,7 @@ final class AppModel: ObservableObject {
         data = SavedData()
         loaded = true
         errors = [:]
+        lastCheck = nil
         if includingSession {
             await WKWebsiteDataStore.default().removeData(
                 ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)

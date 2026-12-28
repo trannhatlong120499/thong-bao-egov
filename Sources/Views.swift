@@ -12,7 +12,7 @@ struct RootView: View {
             ReaderHost(reader: model.reader).accessibilityHidden(true)
             TabView(selection: $model.tab) {
                 ForEach(SourceKind.allCases) { kind in
-                    ListScreen(kind: kind)
+                    screen(kind)
                         .tabItem { Label(kind.label, systemImage: kind.icon) }
                         .tag(kind)
                 }
@@ -36,6 +36,10 @@ struct RootView: View {
         }
     }
 
+    @ViewBuilder private func screen(_ kind: SourceKind) -> some View {
+        if kind == .meeting { MeetingsScreen() } else { DocumentsScreen(kind: kind) }
+    }
+
     private func phaseChanged(_ phase: ScenePhase) {
         switch phase {
         case .active:
@@ -51,54 +55,31 @@ struct RootView: View {
     }
 }
 
-struct ListScreen: View {
+struct MeetingsScreen: View {
     @EnvironmentObject private var model: AppModel
-    let kind: SourceKind
     @State private var query = ""
-    @State private var field = SearchField.all
-    @State private var path = NavigationPath()
-    @State private var showStatus = false
 
-    private var snapshot: Snapshot? { model.data.lists[kind.rawValue] }
-    private var items: [Item] {
-        let found = (snapshot?.items ?? []).filter { $0.matches(query, field: field) }
-        return kind == .meeting ? found : found.newestFirst
-    }
+    private var snapshot: Snapshot? { model.data.lists[SourceKind.meeting.rawValue] }
+    private var items: [Item] { (snapshot?.items ?? []).filter { $0.matches(query) } }
 
     var body: some View {
-        NavigationStack(path: $path) {
+        NavigationStack {
             List {
-                header
-                if kind == .meeting { meetings } else {
-                    Section {
-                        rows(items) { item, isNew in
-                            NavigationLink(value: DocumentPage(title: item.no, url: item.documentURL ?? kind.url)) {
-                                DocRow(item: item, isNew: isNew)
-                            }
+                CheckSection(kind: .meeting)
+                let days = Dictionary(grouping: items, by: \.date).sorted { $0.key < $1.key }
+                ForEach(days, id: \.key) { day in
+                    Section(day.key.isEmpty ? "Chưa rõ ngày" : day.key.dayTitle) {
+                        ForEach(Array(day.value.sorted { $0.start < $1.start }.enumerated()), id: \.offset) { _, item in
+                            MeetingRow(item: item, isNew: snapshot?.isNew(item, .meeting) ?? false)
                         }
                     }
                 }
-                if items.isEmpty {
-                    Text(emptyText).foregroundStyle(.secondary)
-                }
+                if items.isEmpty { Text(emptyText).foregroundStyle(.secondary) }
             }
-            .navigationTitle(kind.label)
-            .searchable(text: $query, prompt: kind == .meeting ? "Tìm kiếm" : "Trích yếu, \(SearchField.serial.label(kind).lowercased()), số ký hiệu")
-            .searchScopes($field) {
-                if kind != .meeting { ForEach(SearchField.allCases) { Text($0.label(kind)).tag($0) } }
-            }
-            .onSubmit(of: .search) {
-                if kind != .meeting, !query.isEmpty { path.append(FullListPage(kind: kind, term: query, field: field)) }
-            }
+            .navigationTitle(SourceKind.meeting.label)
+            .searchable(text: $query, prompt: "Tìm kiếm")
             .refreshable { await model.checkAll() }
-            .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button { showStatus = true } label: { Label("Trạng thái", systemImage: "gearshape") }
-                }
-            }
-            .navigationDestination(for: DocumentPage.self) { DocumentScreen(page: $0) }
-            .navigationDestination(for: FullListPage.self) { FullListScreen(page: $0) }
-            .sheet(isPresented: $showStatus) { StatusScreen() }
+            .statusButton()
         }
     }
 
@@ -106,20 +87,20 @@ struct ListScreen: View {
         if snapshot == nil { return "Chưa có dữ liệu. Đăng nhập eGov rồi kiểm tra." }
         return query.isEmpty ? "Danh sách trống." : "Không tìm thấy mục nào."
     }
+}
 
-    private var header: some View {
+/// Đầu mỗi tab: đăng nhập lại, Kiểm tra ngay, lỗi và giờ cập nhật.
+struct CheckSection: View {
+    @EnvironmentObject private var model: AppModel
+    let kind: SourceKind
+
+    var body: some View {
         Section {
             if model.data.needsLogin {
                 Button { model.openLogin() } label: {
                     Label("Cần đăng nhập eGov", systemImage: "person.crop.circle.badge.exclamationmark")
                 }
                 .tint(.red)
-            }
-            if kind != .meeting {
-                NavigationLink(value: FullListPage(kind: kind, term: query, field: field)) {
-                    Label(query.isEmpty ? "Xem toàn bộ \(kind.label.lowercased())" : "Tìm “\(query)” trên toàn bộ",
-                          systemImage: query.isEmpty ? "list.bullet.rectangle" : "magnifyingglass")
-                }
             }
             Button { Task { await model.checkAll() } } label: {
                 HStack {
@@ -132,24 +113,26 @@ struct ListScreen: View {
                 Label(error, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.orange)
             }
         } footer: {
-            Text("Cập nhật gần nhất: \(snapshot.map { $0.updatedAt.vietnamese } ?? "chưa có")")
+            Text("Cập nhật gần nhất: \(model.data.lists[kind.rawValue].map { $0.updatedAt.vietnamese } ?? "chưa có")")
         }
     }
+}
 
-    @ViewBuilder private var meetings: some View {
-        let days = Dictionary(grouping: items, by: \.date).sorted { $0.key < $1.key }
-        ForEach(days, id: \.key) { day in
-            Section(day.key.isEmpty ? "Chưa rõ ngày" : day.key.dayTitle) {
-                rows(day.value.sorted { $0.start < $1.start }) { MeetingRow(item: $0, isNew: $1) }
+private struct StatusButton: ViewModifier {
+    @State private var show = false
+    func body(content: Content) -> some View {
+        content
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button { show = true } label: { Label("Trạng thái", systemImage: "gearshape") }
+                }
             }
-        }
+            .sheet(isPresented: $show) { StatusScreen() }
     }
+}
 
-    private func rows<Row: View>(_ items: [Item], @ViewBuilder row: @escaping (Item, Bool) -> Row) -> some View {
-        ForEach(Array(items.enumerated()), id: \.offset) { _, item in
-            row(item, snapshot?.isNew(item, kind) ?? false)
-        }
-    }
+extension View {
+    func statusButton() -> some View { modifier(StatusButton()) }
 }
 
 private struct NewBadge: View {
