@@ -182,13 +182,30 @@ final class WebPage: NSObject, ObservableObject, WKNavigationDelegate, WKUIDeleg
         const item = document.querySelector('.file-list')?.querySelectorAll('.file-item')[index];
         if (!item) return '';
         const app = () => [...document.querySelectorAll('iframe')].map((f) => { try { return f.contentWindow.PDFViewerApplication; } catch { return null; } }).find((a) => a && a.pdfDocument);
-        const before = app()?.pdfDocument, open = item.classList.contains('is-active');
+        const wait = () => new Promise((r) => setTimeout(r, 500));
+        const isOpen = (x) => x.classList.contains('is-active');
+        // Lượt trước chưa mở xong thì không biết PDF sắp hiện là của tệp nào: thà báo lỗi còn hơn hiện nhầm.
+        if (window.egovPending) return '';
+        const current = [...item.parentElement.querySelectorAll('.file-item')].find(isOpen);
+        const name = current && current.querySelector('.file-name-btn');
+        // Trang đang tải dở một PDF khác thì đợi xong rồi mới chuyển tệp.
+        if (current && current !== item && /\\.pdf/i.test(name.title + ' ' + name.textContent)) {
+          for (let i = 0; i < 40 && !app(); i++) await wait();
+          if (!app()) return '';
+        }
+        const before = app()?.pdfDocument, open = isOpen(item);
         if (!open) item.querySelector('.file-name-btn').click();
+        window.egovPending = true;
+        let last = null, same = 0;
         for (let i = 0; i < 40; i++) {
-          await new Promise((r) => setTimeout(r, 500));
+          await wait();
           const doc = app()?.pdfDocument;
-          // Chỉ nhận khi trang đã chuyển sang đúng tệp này, tránh lấy nhầm PDF của tệp khác.
-          if (!doc || !item.classList.contains('is-active') || (!open && doc === before)) continue;
+          // Chỉ nhận khi trang đã chuyển sang đúng tệp này và PDF đứng yên 2 giây.
+          if (!doc || !isOpen(item) || (!open && doc === before)) { last = null; continue; }
+          same = doc === last ? same + 1 : 0;
+          last = doc;
+          if (same < 4) continue;
+          window.egovPending = false;
           const bytes = await doc.getData();
           let text = '';
           for (let k = 0; k < bytes.length; k += 32768) text += String.fromCharCode.apply(null, bytes.subarray(k, k + 32768));
