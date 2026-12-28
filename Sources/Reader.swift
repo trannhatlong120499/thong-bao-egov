@@ -46,6 +46,8 @@ final class Reader: NSObject, WKNavigationDelegate {
     private var expected: WKNavigation?
     private var committed = false
     private(set) var failure: ReadError?
+    /// Danh sách mà eGov sắp xếp theo ngày không đúng; khỏi thử lại mỗi lần tải.
+    private var badDateSort: Set<SourceKind> = []
 
     override init() {
         let config = WKWebViewConfiguration()
@@ -76,12 +78,16 @@ final class Reader: NSObject, WKNavigationDelegate {
     func firstPage(_ kind: SourceKind, load: ((WKWebView) -> WKNavigation?)? = nil) async throws -> PageResult {
         try await open(kind.url, load)
         let page: PageResult = try await poll("readPage(\"\(kind.path)\")", limit: 45) { $0.items.map { $0.isEmpty ? 8 : 2 } }
-        if (page.items ?? []).isNewestFirst { return page }
-        // eGov chưa xếp theo ngày: bấm tiêu đề cột ngày. Nếu kết quả vẫn sai thì trả về thứ tự gốc.
+        guard page.items?.isEmpty == false, !badDateSort.contains(kind) else { return page }
+        // Mặc định eGov có thể đưa hết văn bản chưa xem lên trước. Trang đầu khi đó vẫn giảm dần theo ngày,
+        // nên không thể nhìn trang đầu mà bỏ qua: luôn bấm sắp xếp theo cột ngày.
+        // Nếu kết quả sai (ví dụ máy chủ so ngày như chữ) thì trả về thứ tự gốc.
         let dates = kind == .docIn ? ["ngày nhận", "ngày ban hành"] : ["ngày ban hành"]
         guard try await sort(kind, dates, "down") else { return page }
         let sorted = try await afterChange(kind)
-        if (sorted.items ?? []).isNewestFirst { return sorted }
+        let items = sorted.items ?? []
+        if items.isNewestFirst, (items.first?.dayNumber ?? 0) >= (page.items?.compactMap(\.dayNumber).max() ?? 0) { return sorted }
+        badDateSort.insert(kind)
         guard try await sort(kind, ["stt"], "up") else { return sorted }
         return try await afterChange(kind)
     }

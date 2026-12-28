@@ -54,6 +54,19 @@ final class FullList: ObservableObject {
             if !term.isEmpty { result = try await reader.search(kind, term: term, field: field) }
             return result
         }
+        await loadPastUnread()
+    }
+
+    /// Phòng khi eGov vẫn đưa hết văn bản chưa xem lên trước dù đã sắp theo ngày: tải tiếp tới khi gặp
+    /// văn bản đã xem để xếp chung theo ngày. Tối đa 10 trang.
+    private func loadPastUnread() async {
+        let started = epoch, text = term
+        while started == epoch, text == term, page < 10, hasNext, error == nil, !busy,
+              kind == .docIn, items.allSatisfy(\.unread) {
+            let before = page
+            await loadMore()
+            if page == before { return }
+        }
     }
 
     func loadMore() async {
@@ -70,6 +83,7 @@ final class FullList: ObservableObject {
         field = newField
         if page == 0 { return await reload() }
         await run(reset: true) { [self] in try await reader.search(kind, term: text, field: newField) }
+        await loadPastUnread()
     }
 
     private func run(reset: Bool, _ work: @escaping () async throws -> PageResult) async {

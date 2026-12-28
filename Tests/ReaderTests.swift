@@ -54,7 +54,7 @@ final class ReaderTests: XCTestCase {
     }
 
     func testFullListSortsPagesAndSearches() async throws {
-        // Mô phỏng bảng của eGov: xếp cũ trước, tải trễ, đợi 1,5 giây rồi mới tìm hoặc sắp xếp.
+        // Mô phỏng bảng của eGov: văn bản chưa xem trước, đã xem sau (mỗi nhóm giảm dần theo ngày), tải trễ, đợi 1,5 giây rồi mới tìm hoặc sắp xếp.
         // Cột "Số ký hiệu" cố tình không lọc được để thử cách dự phòng.
         let html = """
         <div class="data-table-container"><input name="term"><div id="load"></div>
@@ -62,14 +62,15 @@ final class ReaderTests: XCTestCase {
         <tr><th><input id="fno"></th><th><input id="ftitle"></th><th><input></th><th><input></th></tr></thead><tbody id="rows"></tbody></table>
         <div id="sum"></div><ul class="pagination"><li id="cur" class="active"></li><li id="next"><a title="Trang sau">›</a></li></ul></div>
         <script>
-        const $ = (s) => document.querySelector(s), all = [...Array(25)].map((_, i) => ({ no: 'VD' + (i + 1), title: 'Mẫu ' + (i % 5), day: i + 1 }));
+        const $ = (s) => document.querySelector(s), all = [...Array(25)].map((_, i) => ({ no: 'VD' + (i + 1), title: 'Mẫu ' + (i % 5), day: i + 1, unread: i < 12 || i === 24 }));
         let page = 1, order = '', timer;
         function draw() {
           $('#cur').textContent = page; $('#load').className = 'table-loading-overlay';
           setTimeout(() => {
             const list = all.filter((x) => x.no.includes($('input').value) && x.title.includes($('#ftitle').value));
-            if (order === 'desc') list.reverse();
-            $('#rows').innerHTML = list.slice(page * 10 - 10, page * 10).map((x) => `<tr><td>${x.no}</td><td><a class="${x.day > 24 ? 'fw-bold' : ''}" href="/document/xem-den-xem?documentId=${x.no}">${x.title}</a></td><td>${x.day}/1/2030</td><td></td></tr>`).join('');
+            if (order !== 'asc') list.reverse();
+            if (!order) list.sort((a, b) => b.unread - a.unread);
+            $('#rows').innerHTML = list.slice(page * 10 - 10, page * 10).map((x) => `<tr><td>${x.no}</td><td><a class="${x.unread ? 'fw-bold' : ''}" href="/document/xem-den-xem?documentId=${x.no}">${x.title}</a></td><td>${x.day}/1/2030</td><td>${x.unread ? 'Chưa xem' : 'Đã xem'}</td></tr>`).join('');
             $('#sum').textContent = ` Tổng số: ${list.length} bản ghi `;
             $('#next').classList.toggle('disabled', page * 10 >= list.length); $('#load').className = '';
           }, 600);
@@ -86,6 +87,8 @@ final class ReaderTests: XCTestCase {
         XCTAssertEqual([one.items?.count, one.page, one.total], [10, 1, 25])
         XCTAssertEqual(one.items?.first?.no, "VD25")
         XCTAssertEqual(one.items?.map(\.unread).prefix(2), [true, false])
+        XCTAssertEqual(one.items?.map(\.viewed).prefix(2), [false, true])
+        XCTAssertEqual(one.items?[1].no, "VD24", "văn bản đã xem phải nằm đúng ngày")
         let two = try await reader.nextPage(.docIn, after: 1)
         XCTAssertEqual(two.items?.first?.no, "VD15")
         let three = try await reader.nextPage(.docIn, after: 2)

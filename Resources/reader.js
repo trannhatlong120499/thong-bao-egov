@@ -44,6 +44,7 @@ function readDocs(path) {
           link: linkOf(row.cells[iTitle]),
           serial: at(row, 'số đi') || at(row, 'số đến'),
           // eGov in đậm trích yếu của văn bản chưa xem.
+          viewed: norm(at(row, 'trạng thái')).includes('đã xem'),
           unread: norm(at(row, 'trạng thái')).includes('chưa xem') || !!row.cells[iTitle].querySelector('a.fw-bold'),
         });
       }

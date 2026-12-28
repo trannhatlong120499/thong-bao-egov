@@ -62,7 +62,7 @@ enum EGov {
 struct Item: Codable, Hashable {
     var no = "", title = "", issued = "", received = "", urgency = "", from = "", kind = "", signer = ""
     var date = "", start = "", end = "", host = "", place = "", people = "", link = "", serial = ""
-    var secret = false, unread = false
+    var secret = false, unread = false, viewed = false
 
     init() {}
 
@@ -75,6 +75,7 @@ struct Item: Codable, Hashable {
         place = try s(.place); people = try s(.people); link = try s(.link); serial = try s(.serial)
         secret = try c.decodeIfPresent(Bool.self, forKey: .secret) ?? false
         unread = try c.decodeIfPresent(Bool.self, forKey: .unread) ?? false
+        viewed = try c.decodeIfPresent(Bool.self, forKey: .viewed) ?? false
     }
 
     func key(_ source: SourceKind) -> String {
@@ -220,6 +221,11 @@ struct Snapshot: Codable {
             guard seen[key] == nil else { continue }
             seen[key] = silent ? 0 : now.timeIntervalSince1970
             guard !silent else { continue }
+            // Văn bản đến đã xem trên eGov thì không còn là mới, dù app thấy lần đầu.
+            if kind == .docIn, item.viewed {
+                seen[key] = 0
+                continue
+            }
             if let lastKnown, index > lastKnown, let day = item.dayNumber, let known = items[lastKnown].dayNumber, day < known {
                 seen[key] = 0
                 continue
