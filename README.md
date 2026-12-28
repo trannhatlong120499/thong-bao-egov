@@ -14,7 +14,7 @@ App chỉ đọc, theo dõi văn bản đến, văn bản đi và lịch họp t
 
 - Mở app, cho phép thông báo, bấm **Cần đăng nhập eGov**, tự đăng nhập, thấy trang chính thì bấm **Xong**.
 - Tab Văn bản đến và Văn bản đi mặc định là toàn bộ văn bản: cuộn để tải dần từng trang của mục "Tất cả" (đã xem và chưa xem), mới nhất trước; tìm theo trích yếu, số đi/số đến, số ký hiệu.
-- Chạm vào một văn bản để đọc bằng giao diện iOS: tab **Nội dung** (PDF, Word, Excel, PowerPoint, ảnh) và tab **Thông tin**. Nút la bàn mở trang eGov gốc.
+- Chạm vào một văn bản để đọc bằng giao diện iOS: tab **Nội dung** (PDF, Word, Excel, PowerPoint, ảnh) và tab **Thông tin**. Nút la bàn mở trang eGov gốc. Nút chia sẻ của iOS gửi tệp đang mở qua Zalo, Mail, Tệp…; app không tự gửi gì.
 - Lần đọc đầu chỉ ghi nhớ. Từ lần sau mới báo mục mới.
 - Biểu tượng bánh răng: nhật ký chạy nền, số lịch họp đã đặt nhắc, **Xoá dữ liệu**.
 

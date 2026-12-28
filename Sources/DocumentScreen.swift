@@ -95,6 +95,25 @@ final class DocumentModel: ObservableObject {
         await load()
     }
 
+    /// Tệp đang mở, để chia sẻ.
+    var currentFile: URL? {
+        if case .ready(let url)? = files[selected] { return url }
+        return nil
+    }
+
+    /// Đặt tên tệp đúng như trên eGov để người nhận dễ nhận ra; giữ đuôi thật của tệp.
+    static func named(_ url: URL, _ name: String) -> URL {
+        let type = url.pathExtension
+        var base = (name.replacingOccurrences(of: ":", with: "-") as NSString).lastPathComponent
+        if !type.isEmpty, base.lowercased().hasSuffix("." + type.lowercased()) { base = String(base.dropLast(type.count + 1)) }
+        // Tên tệp trên iOS tối đa 255 byte, chữ có dấu chiếm nhiều byte.
+        while base.utf8.count > 200 { base.removeLast() }
+        guard !base.isEmpty, !base.hasPrefix(".") else { return url }
+        let target = url.deletingLastPathComponent().appendingPathComponent(type.isEmpty ? base : base + "." + type)
+        guard target != url, (try? FileManager.default.moveItem(at: url, to: target)) != nil else { return url }
+        return target
+    }
+
     func openSelected(again: Bool = false) async {
         let index = selected
         guard let list = detail?.files, list.indices.contains(index) else { return }
@@ -103,7 +122,8 @@ final class DocumentModel: ObservableObject {
         }
         files[index] = .loading
         do {
-            files[index] = .ready(try await web.downloadFile(index, type: list[index].type))
+            let url = try await web.downloadFile(index, type: list[index].type)
+            files[index] = .ready(Self.named(url, list[index].name))
         } catch {
             files[index] = .failed((error as? FileError)?.message ?? (error as NSError).webSummary)
         }
@@ -152,6 +172,10 @@ struct DocumentScreen: View {
         .toolbar {
             ToolbarItemGroup(placement: .navigationBarTrailing) {
                 if showWeb { WebControls(page: web) }
+                // Chỉ gửi khi người dùng tự bấm và tự chọn nơi nhận.
+                if !showWeb, let file = model.currentFile {
+                    ShareLink(item: file) { Label("Chia sẻ tệp", systemImage: "square.and.arrow.up") }
+                }
                 if page.item.documentURL != nil {
                     Button { showWeb.toggle() } label: {
                         Label(showWeb ? "Bản dễ đọc" : "Trang eGov", systemImage: showWeb ? "doc.plaintext" : "safari")

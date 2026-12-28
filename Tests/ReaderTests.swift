@@ -122,6 +122,9 @@ final class ReaderTests: XCTestCase {
             await model.openSelected()
             guard case .ready(let url)? = model.files[index] else { return XCTFail("không tải được \(type)") }
             XCTAssertEqual(url.pathExtension, type)
+            XCTAssertEqual(url.lastPathComponent, model.detail?.files?[index].name)
+            XCTAssertEqual(model.currentFile, url)
+            XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
             if type == "pdf" { XCTAssertEqual(PDFDocument(url: url)?.pageCount, 3) } else {
                 XCTAssertTrue(QLPreviewController.canPreview(url as NSURL))
             }
