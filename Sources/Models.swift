@@ -59,7 +59,7 @@ enum EGov {
 }
 
 /// Một dòng do reader.js trả về; văn bản và cuộc họp dùng chung, trường nào thiếu thì để trống.
-struct Item: Codable, Equatable {
+struct Item: Codable, Hashable {
     var no = "", title = "", issued = "", received = "", urgency = "", from = "", kind = "", signer = ""
     var date = "", start = "", end = "", host = "", place = "", people = "", link = "", serial = ""
     var secret = false, unread = false

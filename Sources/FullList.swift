@@ -108,6 +108,7 @@ struct DocumentsScreen: View {
     let kind: SourceKind
     @StateObject private var list: FullList
     @State private var query = ""
+    @State private var path: [DocumentPage] = []
     @State private var field = SearchField.all
 
     init(kind: SourceKind) {
@@ -131,7 +132,7 @@ struct DocumentsScreen: View {
 
     var body: some View {
         let items = items
-        NavigationStack {
+        NavigationStack(path: $path) {
             List {
                 CheckSection(kind: kind)
                 Section {
@@ -139,7 +140,7 @@ struct DocumentsScreen: View {
                         Button { search() } label: { Label("Tìm “\(query)” trên toàn bộ văn bản", systemImage: "magnifyingglass") }
                     }
                     ForEach(Array(items.enumerated()), id: \.offset) { index, item in
-                        NavigationLink(value: DocumentPage(title: item.no, url: item.documentURL ?? kind.url)) {
+                        NavigationLink(value: DocumentPage(item: item, kind: kind)) {
                             DocRow(item: item, isNew: snapshot?.isNew(item, kind) ?? false)
                         }
                         .onAppear {
@@ -166,6 +167,9 @@ struct DocumentsScreen: View {
             }
             .task(id: model.lastCheck) { await checked() }
             .statusButton()
+            .onAppear {
+                if Demo.detailHTML != nil, path.isEmpty, let first = snapshot?.items.first { path = [DocumentPage(item: first, kind: kind)] }
+            }
             .navigationDestination(for: DocumentPage.self) { DocumentScreen(page: $0) }
         }
     }

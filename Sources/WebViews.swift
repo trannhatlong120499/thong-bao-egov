@@ -55,41 +55,7 @@ struct LoginView: View {
     }
 }
 
-struct DocumentPage: Hashable {
-    var title: String
-    var url: URL
-}
-
-/// Trang chi tiết của một văn bản do người dùng chạm mở. App không bấm gì trong trang.
-struct DocumentScreen: View {
-    @StateObject private var web: WebPage
-    private let title: String
-
-    init(page: DocumentPage) {
-        title = page.title.isEmpty ? "Văn bản" : page.title
-        _web = StateObject(wrappedValue: WebPage(url: page.url))
-    }
-
-    var body: some View {
-        WebPageView(page: web)
-            .ignoresSafeArea(edges: .bottom)
-            .navigationTitle(title)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar(.hidden, for: .tabBar)
-            .toolbar {
-                ToolbarItemGroup(placement: .navigationBarTrailing) {
-                    if web.canGoBack {
-                        Button { web.goBack() } label: { Label("Trang trước", systemImage: "arrow.uturn.backward") }
-                    }
-                    ReloadButton(page: web)
-                }
-            }
-            .quickLookPreview($web.file)
-            .onDisappear { if web.file == nil { WebPage.deleteFiles() } }
-    }
-}
-
-private struct ReloadButton: View {
+struct ReloadButton: View {
     @ObservedObject var page: WebPage
     var body: some View {
         if page.isLoading {
@@ -104,6 +70,10 @@ struct WebPageView: UIViewRepresentable {
     let page: WebPage
     func makeUIView(context: Context) -> UIView { page.container }
     func updateUIView(_ view: UIView, context: Context) {}
+}
+
+struct FileError: Error {
+    var message: String
 }
 
 /// Khung web cho người dùng tự xem: hỗ trợ cửa sổ mới, hộp thoại và tệp đính kèm.
@@ -123,6 +93,11 @@ final class WebPage: NSObject, ObservableObject, WKNavigationDelegate, WKUIDeleg
     private var observers: [NSKeyValueObservation] = []
     private var destinations: [ObjectIdentifier: URL] = [:]
     private var downloads: [WKDownload] = []
+    private var waiting: CheckedContinuation<URL, Error>?
+    /// Lần chuyển trang kế tiếp là tệp do app xin tải, không mở trong trang.
+    private var expectFile = false
+    private static let script = Bundle.main.url(forResource: "reader", withExtension: "js")
+        .flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
 
     init(url: URL, autoStart: Bool = true) {
         self.url = url
@@ -141,6 +116,114 @@ final class WebPage: NSObject, ObservableObject, WKNavigationDelegate, WKUIDeleg
 
     func loadForTest(_ html: String) {
         main.loadHTMLString(html, baseURL: URL(string: "https://example.invalid/"))
+    }
+
+    /// Đang ở trang đăng nhập.
+    var isAway: Bool {
+        guard let url = main.url, let host = url.host, host != "example.invalid" else { return false }
+        return host != EGov.host || url.path.hasPrefix(Reader.loginPath)
+    }
+
+    func evaluate(_ call: String) async -> String? {
+        await withCheckedContinuation { continuation in
+            main.evaluateJavaScript("(() => {\n\(Self.script)\nreturn \(call);\n})()", in: nil, in: .defaultClient) { result in
+                continuation.resume(returning: (try? result.get()) as? String)
+            }
+        }
+    }
+
+    // MARK: Tải tệp cho trình đọc của app
+
+    /// Bấm nút tải của tệp thứ `index`; nếu là PDF mà nút tải hỏng thì lấy từ trình xem PDF của trang.
+    func downloadFile(_ index: Int, type: String) async throws -> URL {
+        do {
+            return try Self.checked(try await clickDownload(index), type: type)
+        } catch {
+            guard type == "pdf", let data = await pdfFromViewer(index), data.starts(with: Data("%PDF".utf8)) else { throw error }
+            let target = try Self.newFile("van-ban.pdf")
+            try data.write(to: target, options: .completeFileProtectionUntilFirstUserAuthentication)
+            return target
+        }
+    }
+
+    private func clickDownload(_ index: Int) async throws -> URL {
+        // Mỗi lúc chỉ tải một tệp.
+        while waiting != nil { try await Task.sleep(nanoseconds: 200_000_000) }
+        return try await withCheckedThrowingContinuation { continuation in
+            waiting = continuation
+            expectFile = true
+            Task {
+                guard await evaluate("String(downloadFile(\(index)))") == "true" else {
+                    return finish(.failure(FileError(message: "Không thấy nút tải của tệp này trên eGov.")))
+                }
+                // Không có lượt tải nào bắt đầu, hoặc tải quá lâu.
+                for second in 0..<90 {
+                    try? await Task.sleep(nanoseconds: 1_000_000_000)
+                    guard waiting != nil else { return }
+                    if second > 14, downloads.isEmpty { break }
+                }
+                finish(.failure(FileError(message: "eGov không trả về tệp.")))
+            }
+        }
+    }
+
+    private func finish(_ result: Result<URL, Error>) {
+        expectFile = false
+        waiting?.resume(with: result)
+        waiting = nil
+    }
+
+    /// Lấy PDF đang hiện trong trình xem pdf.js của trang (cùng nội dung người dùng nhìn thấy).
+    private func pdfFromViewer(_ index: Int) async -> Data? {
+        let js = """
+        const item = document.querySelector('.file-list')?.querySelectorAll('.file-item')[index];
+        if (!item) return '';
+        const app = () => [...document.querySelectorAll('iframe')].map((f) => { try { return f.contentWindow.PDFViewerApplication; } catch { return null; } }).find((a) => a && a.pdfDocument);
+        const before = app()?.pdfDocument, open = item.classList.contains('active');
+        if (!open) item.querySelector('.file-name-btn').click();
+        for (let i = 0; i < 40; i++) {
+          await new Promise((r) => setTimeout(r, 500));
+          const doc = app()?.pdfDocument;
+          if (!doc || (!open && doc === before && index > 0)) continue;
+          const bytes = await doc.getData();
+          let text = '';
+          for (let k = 0; k < bytes.length; k += 32768) text += String.fromCharCode.apply(null, bytes.subarray(k, k + 32768));
+          return btoa(text);
+        }
+        return '';
+        """
+        return await withCheckedContinuation { continuation in
+            // Biến của pdf.js chỉ thấy được trong vùng JS của trang.
+            main.callAsyncJavaScript(js, arguments: ["index": index], in: nil, in: .page) { result in
+                continuation.resume(returning: ((try? result.get()) as? String).flatMap { Data(base64Encoded: $0) })
+            }
+        }
+    }
+
+    private static func newFile(_ name: String) throws -> URL {
+        let folder = filesFolder.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(
+            at: folder, withIntermediateDirectories: true,
+            attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
+        return folder.appendingPathComponent(name)
+    }
+
+    /// Kiểm tra đúng là tệp chứ không phải trang báo lỗi, và đặt đuôi tệp để iOS chọn đúng trình đọc.
+    static func checked(_ url: URL, type: String) throws -> URL {
+        let handle = try FileHandle(forReadingFrom: url)
+        let head = try handle.read(upToCount: 8) ?? Data()
+        try handle.close()
+        var type = type.isEmpty ? url.pathExtension.lowercased() : type
+        if head.starts(with: Data("%PDF".utf8)) { type = "pdf" }
+        let isText = ["txt", "csv", "xml", "html", "htm", "json", "svg"].contains(type)
+        if head.isEmpty || (!isText && (head.first == UInt8(ascii: "<") || head.first == UInt8(ascii: "{"))) {
+            throw FileError(message: "eGov trả về thông báo lỗi thay vì tệp.")
+        }
+        guard url.pathExtension.lowercased() != type, !type.isEmpty else { return url }
+        let target = url.deletingPathExtension().appendingPathExtension(type)
+        try? FileManager.default.removeItem(at: target)
+        try FileManager.default.moveItem(at: url, to: target)
+        return target
     }
 
     func goBack() {
@@ -185,6 +268,10 @@ final class WebPage: NSObject, ObservableObject, WKNavigationDelegate, WKUIDeleg
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
         guard ServerTrust.allows(action.request.url) else { return .cancel }
+        if expectFile, action.targetFrame?.isMainFrame != false {
+            expectFile = false
+            return .download
+        }
         return action.shouldPerformDownload ? .download : .allow
     }
 
@@ -257,25 +344,21 @@ final class WebPage: NSObject, ObservableObject, WKNavigationDelegate, WKUIDeleg
     }
 
     func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String) async -> URL? {
-        let folder = Self.filesFolder.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        do {
-            try FileManager.default.createDirectory(
-                at: folder, withIntermediateDirectories: true,
-                attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
-        } catch { return nil }
         let name = (suggestedFilename as NSString).lastPathComponent
-        let target = folder.appendingPathComponent(name.isEmpty ? "tep" : name)
+        guard let target = try? Self.newFile(name.isEmpty ? "tep" : name) else { return nil }
         destinations[ObjectIdentifier(download)] = target
         return target
     }
 
     func downloadDidFinish(_ download: WKDownload) {
-        file = destinations[ObjectIdentifier(download)]
+        let done = destinations[ObjectIdentifier(download)]
         ended(download)
+        if waiting != nil, let done { finish(.success(done)) } else { file = done }
     }
 
     func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
         ended(download)
+        if waiting != nil { return finish(.failure(error)) }
         show("Không tải được tệp: \((error as NSError).webSummary)", cancel: false) { _ in }
     }
 

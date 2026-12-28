@@ -160,3 +160,36 @@ function sortBy(path, columns, direction) {
   icon.parentElement.click();
   return false;
 }
+
+// ---------- Trang chi tiết: đọc bảng thông tin, danh sách tệp và tải tệp người dùng chọn ----------
+
+function readDetail() {
+  const txt = (e) => (e ? e.textContent.replace(/\s+/g, ' ').trim() : '');
+  const title = [...document.querySelectorAll('h5')].find((h) => /^chi tiết văn bản$/i.test(txt(h).normalize('NFC')));
+  const card = title && title.closest('.card-body');
+  const table = card && card.querySelector('table');
+  if (!table) return { ready: false };
+  const fields = [];
+  for (const row of table.rows) {
+    const th = row.querySelector('th'), td = row.querySelector('td');
+    if (!th || !td || td.querySelector('.file-list')) continue;
+    const value = txt(td);
+    if (value) fields.push({ name: txt(th).replace(/\s*:$/, ''), value });
+  }
+  const files = [...table.querySelectorAll('.file-list .file-item')].map((item) => {
+    const button = item.querySelector('.file-name-btn');
+    const full = (button && button.title) || '';
+    const kind = decodeURIComponent(full).match(/\.([a-z0-9]{2,5})(?=[?#&]|$)/i) || txt(button).match(/\.([a-z0-9]{2,5})$/i);
+    return { name: txt(button), type: kind ? kind[1].toLowerCase() : '' };
+  });
+  return { ready: fields.length > 0, fields, files };
+}
+
+// Bấm nút "Tải tệp" của đúng tệp người dùng chọn. Không đọc địa chỉ tệp.
+function downloadFile(index) {
+  const list = document.querySelector('.file-list');
+  const item = list && list.querySelectorAll('.file-item')[index];
+  const link = item && item.querySelector('a.download-icon[href]');
+  if (link) link.click();
+  return !!link;
+}

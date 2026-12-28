@@ -1,3 +1,5 @@
+import PDFKit
+import QuickLook
 import WebKit
 import XCTest
 @testable import EGovNotify
@@ -106,6 +108,33 @@ final class ReaderTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "xin chao")
         WebPage.deleteFiles()
         XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+    }
+
+    func testDetailPageAndFiles() async throws {
+        let web = WebPage(url: SourceKind.docIn.url, autoStart: false)
+        web.loadForTest(Demo.html)
+        let model = DocumentModel(web: web)
+        await model.load()
+        XCTAssertEqual(model.detail?.fields?.map(\.name), ["Trích yếu", "Số ký hiệu", "Người ký", "Số đến"])
+        XCTAssertEqual(model.detail?.files?.map(\.type), ["pdf", "docx", "xlsx", "pdf"])
+        for (index, type) in ["pdf", "docx", "xlsx"].enumerated() {
+            model.selected = index
+            await model.openSelected()
+            guard case .ready(let url)? = model.files[index] else { return XCTFail("không tải được \(type)") }
+            XCTAssertEqual(url.pathExtension, type)
+            if type == "pdf" { XCTAssertEqual(PDFDocument(url: url)?.pageCount, 3) } else {
+                XCTAssertTrue(QLPreviewController.canPreview(url as NSURL))
+            }
+        }
+        WebPage.deleteFiles()
+    }
+
+    func testErrorPageIsNotTreatedAsFile() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try Data("<html>lỗi</html>".utf8).write(to: url)
+        XCTAssertThrowsError(try WebPage.checked(url, type: "docx"))
+        try Data("%PDF-1.7".utf8).write(to: url)
+        XCTAssertEqual(try WebPage.checked(url, type: "").pathExtension, "pdf")
     }
 
     func testOtherDomainMeansLogin() async {
