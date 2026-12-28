@@ -320,7 +320,14 @@ struct DocumentsScreen: View {
                 }
             }
             .listStyle(.plain)
-            .background(ReaderHost(reader: list.reader).accessibilityHidden(true))
+            .scrollContentBackground(.hidden)
+            // Trang eGov chạy ngầm phải nằm dưới một lớp nền kín, không thì lộ ra khi danh sách ngắn.
+            .background {
+                ZStack {
+                    ReaderHost(reader: list.reader).accessibilityHidden(true)
+                    Color(.systemBackground).ignoresSafeArea()
+                }
+            }
             .navigationTitle(kind.label)
             .searchable(text: $query, prompt: "Trích yếu, \(SearchField.serial.label(kind).lowercased()), số ký hiệu")
             .searchScopes($field) { ForEach(SearchField.allCases) { Text($0.label(kind)).tag($0) } }
@@ -340,6 +347,11 @@ struct DocumentsScreen: View {
             .onAppear {
                 #if DEBUG
                 if Demo.showLoading { list.showLoadingDemo() }
+                if Demo.showShort {
+                    // Trang ngầm tô đỏ: ảnh chụp mà thấy đỏ là bị lộ.
+                    list.reader.webView.loadHTMLString("<body style='background:red'>", baseURL: nil)
+                    filter = .urgent
+                }
                 #endif
                 if Demo.detailHTML != nil, path.isEmpty, let first = snapshot?.items.first { path = [DocumentPage(item: first, kind: kind)] }
             }
