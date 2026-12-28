@@ -162,7 +162,11 @@ final class ReaderTests: XCTestCase {
         open(1, 7000);
         </script>
         """)
-        try await Task.sleep(nanoseconds: 1_000_000_000)
+        // Máy chạy kiểm thử có lúc chậm: chờ trang giả hiện ra đã.
+        for _ in 0..<40 {
+            if await web.evaluate("String(document.querySelectorAll('.file-item.is-active').length)") == "1" { break }
+            try await Task.sleep(nanoseconds: 250_000_000)
+        }
         for index in [0, 1, 1] {
             let url = try await web.downloadFile(index, type: "pdf")
             XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "%PDF-\(index)")

@@ -53,7 +53,10 @@ jobs:
           echo "SIM=$id" >> "$GITHUB_ENV"
           xcodebuild test -project EGovNotify.xcodeproj -scheme EGovNotify \
             -destination "id=$id" -derivedDataPath build CODE_SIGNING_ALLOWED=NO \
-            2>&1 | tee test.log | grep -E 'error:|warning:|Test Case|Executed|TEST' || { tail -60 test.log; exit 1; }
+            > test.log 2>&1 && ok=1 || ok=0
+          grep -E 'warning:|Test Case|Executed|TEST' test.log || true
+          # Lỗi có thể dài nhiều dòng: in cả phần sau.
+          [ $ok = 1 ] || { grep -A25 'error:' test.log | head -200; tail -40 test.log; exit 1; }
       - name: Screenshots (dữ liệu bịa)
         run: |
           xcrun simctl bootstatus "$SIM" -b
