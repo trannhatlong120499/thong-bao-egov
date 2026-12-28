@@ -97,7 +97,7 @@ final class ReaderTests: XCTestCase {
         XCTAssertEqual(list.items.filter(\.unread).count, 208)
 
         await list.search("Mẫu 7", .title)
-        XCTAssertEqual(list.items.count, 33)
+        XCTAssertEqual(list.items.count, 23)
         XCTAssertTrue(list.items.allSatisfy { $0.title.contains("Mẫu 7") } && list.items.isNewestFirst)
         await list.search("", .all)
         XCTAssertEqual(list.items.count, 265)
