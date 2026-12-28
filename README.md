@@ -1,8 +1,8 @@
-# Thông báo eGov (iOS, dùng cá nhân)
+# eGov (iOS, dùng cá nhân)
 
 App chỉ đọc, theo dõi văn bản đến, văn bản đi và lịch họp trên eGov Lào Cai. Không phải sản phẩm chính thức của eGov.
 
-**Kho này phải để PRIVATE. Không đưa dữ liệu eGov thật vào mã, kiểm thử hay log.**
+**Kho này công khai. Tuyệt đối không đưa dữ liệu eGov thật vào mã, kiểm thử hay log.**
 
 ## Lấy và cài IPA
 
@@ -20,7 +20,9 @@ App chỉ đọc, theo dõi văn bản đến, văn bản đi và lịch họp t
 
 ## Chạy nền
 
-iOS tự quyết định lúc nào chạy, có thể cách nhau nhiều giờ. Cần bật **Làm mới ứng dụng trong nền**, không vuốt tắt hẳn app. Mỗi lượt chỉ đọc một danh sách, luân phiên. Lời nhắc họp đã đặt sẵn vẫn báo đúng giờ kể cả khi app không chạy.
+- **Mặc định:** iOS tự quyết định lúc nào chạy, có thể cách nhau nhiều giờ. Cần bật **Làm mới ứng dụng trong nền**. Mỗi lượt đọc văn bản đến và đi trước, còn thời gian thì đọc lịch họp.
+- **Luôn chạy ngầm** (bánh răng, mặc định tắt): app phát âm thanh câm để không bị tạm dừng và tự kiểm tra khoảng 15 phút một lần. Tốn pin hơn.
+- Vuốt tắt hẳn app thì cả hai cách đều ngừng. Lời nhắc họp đã đặt sẵn vẫn báo đúng giờ.
 
 ## Mã nguồn
 
@@ -30,6 +32,7 @@ iOS tự quyết định lúc nào chạy, có thể cách nhau nhiều giờ. C
 | `Resources/reader.js` | Đọc nội dung đang hiển thị trên trang |
 | `Sources/Reader.swift` | WebView ẩn, chờ kết quả ổn định, phát hiện hết phiên |
 | `Sources/AppModel.swift` | Điều phối kiểm tra, lưu, đăng nhập, xoá |
-| `Sources/BackgroundRefresh.swift` | BGAppRefreshTask |
+| `Sources/BackgroundRefresh.swift` | Lượt nền do iOS cho chạy |
+| `Sources/KeepAlive.swift` | Công tắc Luôn chạy ngầm |
 | `Sources/Notifier.swift` | Thông báo và nhắc họp |
 | `Tests/` | Kiểm thử bằng dữ liệu bịa |

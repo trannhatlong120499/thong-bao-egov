@@ -1,3 +1,4 @@
+import AVFoundation
 import XCTest
 @testable import EGovNotify
 
@@ -53,6 +54,20 @@ final class LogicTests: XCTestCase {
         XCTAssertFalse(AppModel.isDue(last: last, now: last.addingTimeInterval(9 * 60 + 59)))
         XCTAssertTrue(AppModel.isDue(last: last, now: last.addingTimeInterval(10 * 60)))
         XCTAssertTrue(AppModel.isDue(last: last, now: last.addingTimeInterval(-60)))
+    }
+
+    func testBackgroundOrderPutsDocumentsFirst() {
+        let now = Date()
+        XCTAssertEqual(AppModel.backgroundOrder(turn: 0, meetingAt: now, now: now), [.docIn, .docOut, .meeting])
+        XCTAssertEqual(AppModel.backgroundOrder(turn: 1, meetingAt: now, now: now), [.docOut, .docIn, .meeting])
+        XCTAssertEqual(AppModel.backgroundOrder(turn: 0, meetingAt: nil, now: now), [.docIn, .meeting, .docOut])
+    }
+
+    func testSilentSoundIsPlayable() throws {
+        let player = try AVAudioPlayer(data: KeepAlive.silence)
+        XCTAssertEqual(player.duration, 5, accuracy: 0.1)
+        XCTAssertFalse(KeepAlive.isDue(last: Date(), now: Date()))
+        XCTAssertTrue(KeepAlive.isDue(last: Date(timeIntervalSinceNow: -901), now: Date()))
     }
 
     func testMeetingTimeLeftAndUrgency() {

@@ -30,6 +30,8 @@ jobs:
           plutil -p "$app/Info.plist"
           plutil -extract BGTaskSchedulerPermittedIdentifiers.0 raw "$app/Info.plist" | grep -qx com.canhan.thongbaoegov.refresh
           plutil -extract UIBackgroundModes.0 raw "$app/Info.plist" | grep -qx fetch
+          plutil -extract BGTaskSchedulerPermittedIdentifiers.1 raw "$app/Info.plist" | grep -qx com.canhan.thongbaoegov.processing
+          plutil -extract CFBundleDisplayName raw "$app/Info.plist" | grep -qx eGov
           mkdir -p out/Payload
           cp -R "$app" out/Payload/
           cd out && zip -qry ThongBaoEGov.ipa Payload && ls -l ThongBaoEGov.ipa
@@ -84,6 +86,9 @@ jobs:
           xcrun simctl launch --terminate-running-process "$SIM" com.canhan.thongbaoegov -demo -tab docOut -short
           sleep 6
           xcrun simctl io "$SIM" screenshot shots/short.png
+          xcrun simctl launch --terminate-running-process "$SIM" com.canhan.thongbaoegov -demo -tab docIn -status
+          sleep 6
+          xcrun simctl io "$SIM" screenshot shots/status.png
           xcrun simctl ui "$SIM" appearance dark
           xcrun simctl launch --terminate-running-process "$SIM" com.canhan.thongbaoegov -demo -tab docIn
           sleep 6

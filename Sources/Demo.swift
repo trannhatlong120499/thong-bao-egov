@@ -9,6 +9,7 @@ enum Demo {
     }
 
     static var showInfo: Bool { openFile == 9 }
+    static var showStatus: Bool { ProcessInfo.processInfo.arguments.contains("-status") }
     static var showShort: Bool { ProcessInfo.processInfo.arguments.contains("-short") }
     static var showLoading: Bool { ProcessInfo.processInfo.arguments.contains("-loading") }
     static var showFull: Bool { ProcessInfo.processInfo.arguments.contains("-full") }
@@ -48,5 +49,6 @@ enum Demo {
     static let detailHTML: String? = nil
     static let showInfo = false
     static let showFull = false
+    static let showStatus = false
     #endif
 }

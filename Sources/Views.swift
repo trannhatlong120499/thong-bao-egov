@@ -171,7 +171,7 @@ struct StatusLine: View {
 /// Nút Kiểm tra ngay và Trạng thái trên góc.
 private struct TopButtons: ViewModifier {
     @EnvironmentObject private var model: AppModel
-    @State private var show = false
+    @State private var show = Demo.showStatus
     let busy: Bool
     let refresh: () async -> Void
 
@@ -287,6 +287,8 @@ struct StatusScreen: View {
     @State private var confirmClear = false
     @State private var reminders = 0
     @State private var notificationsOn = true
+    @State private var pending = 0
+    @ObservedObject private var keepAlive = KeepAlive.shared
 
     var body: some View {
         NavigationStack {
@@ -297,6 +299,18 @@ struct StatusScreen: View {
                     if !notificationsOn, let url = URL(string: UIApplication.openSettingsURLString) {
                         Link("Mở Cài đặt để bật", destination: url)
                     }
+                }
+                Section {
+                    Toggle("Luôn chạy ngầm", isOn: Binding(get: { keepAlive.isOn }, set: { keepAlive.set($0) }))
+                    if let problem = keepAlive.problem {
+                        Label(problem, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.orange)
+                    }
+                    ForEach(BackgroundRefresh.blockers(), id: \.self) {
+                        Label($0, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.orange)
+                    }
+                    LabeledContent("Lượt đang hẹn với iOS", value: "\(pending)")
+                } header: { Text("Chạy ngầm") } footer: {
+                    Text("Bật: cứ khoảng 15 phút app tự xem văn bản mới, tốn pin hơn. Tắt: iOS tự chọn lúc cho chạy, có thể rất thưa. Cả hai cách đều ngừng nếu bạn vuốt tắt hẳn app.")
                 }
                 Section {
                     Button("Tải lại toàn bộ văn bản") {
@@ -331,7 +345,7 @@ struct StatusScreen: View {
                         }
                     }
                 } header: { Text("Các lượt chạy nền") } footer: {
-                    Text("iOS tự quyết định khi nào cho chạy nền. Vuốt tắt hẳn app thì iOS ngừng chạy nền cho tới khi bạn mở lại.")
+                    Text("Chỉ giữ 100 lượt gần nhất.")
                 }
             }
             .navigationTitle("Trạng thái")
@@ -351,6 +365,7 @@ struct StatusScreen: View {
     private func refresh() async {
         let center = UNUserNotificationCenter.current()
         notificationsOn = await center.notificationSettings().authorizationStatus == .authorized
+        pending = await BackgroundRefresh.pendingCount()
         reminders = await center.pendingNotificationRequests().filter { $0.identifier.hasPrefix(Reminder.prefix) }.count
     }
 }

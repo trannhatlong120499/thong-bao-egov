@@ -6,7 +6,6 @@ final class AppModel: ObservableObject {
     static let shared = AppModel()
     /// Lịch họp đọc trước để lời nhắc luôn mới nhất.
     static let fullOrder: [SourceKind] = [.meeting, .docIn, .docOut]
-    static let backgroundLimit: TimeInterval = 23
 
     @Published private(set) var data = SavedData()
     @Published private(set) var progress: String?
@@ -72,6 +71,7 @@ final class AppModel: ObservableObject {
         load()
         Storage.excludeWebKitFromBackup()
         guard !demo else { return }
+        KeepAlive.shared.start()
         await Notifier.requestPermission()
         // Lần trước bị lỗi hoặc hết phiên thì vẫn kiểm tra lại ngay.
         guard Self.isDue(last: lastCheck, now: Date()) || data.needsLogin || !errors.isEmpty else { return }
@@ -159,36 +159,64 @@ final class AppModel: ObservableObject {
         save()
     }
 
-    /// Mỗi lượt nền chỉ đọc một danh sách, luân phiên.
-    func checkInBackground(_ id: UUID?) async -> (ok: Bool, result: String) {
+    /// Văn bản đến và đi trước (thay nhau đứng đầu), rồi lịch họp. Lịch họp lâu chưa đọc thì lên thứ hai
+    /// để không bị bỏ mãi khi lượt nền ngắn.
+    nonisolated static func backgroundOrder(turn: Int, meetingAt: Date?, now: Date) -> [SourceKind] {
+        let docs: [SourceKind] = turn % 2 == 0 ? [.docIn, .docOut] : [.docOut, .docIn]
+        let stale = meetingAt.map { now.timeIntervalSince($0) > 12 * 3600 } ?? true
+        return stale ? [docs[0], .meeting, docs[1]] : docs + [.meeting]
+    }
+
+    /// Đọc lần lượt các danh sách cho tới khi hết `seconds`.
+    func checkInBackground(_ id: UUID?, seconds: TimeInterval) async -> (ok: Bool, result: String) {
         guard loaded else { return (false, "Máy chưa mở khoá lần đầu, chưa đọc được dữ liệu") }
         guard !showLogin else { return (false, "Bỏ qua: đang mở màn hình đăng nhập") }
         guard running == nil else { return (true, "Bỏ qua: app đang tự kiểm tra") }
 
-        let kind = SourceKind.allCases[data.nextBackground % SourceKind.allCases.count]
-        data.nextBackground = (data.nextBackground + 1) % SourceKind.allCases.count
-        if let i = data.runs.firstIndex(where: { $0.id == id }) { data.runs[i].kind = kind }
+        let deadline = Date().addingTimeInterval(seconds)
+        let order = Self.backgroundOrder(turn: data.nextBackground, meetingAt: data.lists[SourceKind.meeting.rawValue]?.updatedAt, now: Date())
+        data.nextBackground = (data.nextBackground + 1) % 2
         save()
 
-        var outcome = (ok: false, result: "Bị dừng")
+        var parts: [String] = []
+        var ok = false
+        // Ghi dần vào nhật ký, để iOS cắt ngang thì vẫn biết đã đọc tới đâu.
+        func note(_ text: String) {
+            parts.append(text)
+            if let i = data.runs.firstIndex(where: { $0.id == id && $0.end == nil }) { data.runs[i].result = parts.joined(separator: " · ") }
+        }
         let task = Task {
-            do {
-                let items = try await reader.read(kind, limit: Self.backgroundLimit)
-                let fresh = await store(kind, items)
-                outcome = (true, "Xong: \(items.count) mục, \(fresh) mới")
-            } catch is CancellationError {
-                outcome = (false, "Bị dừng giữa chừng")
-            } catch ReadError.needLogin {
-                await sessionExpired()
-                outcome = (false, "Hết phiên, cần đăng nhập lại")
-            } catch {
-                outcome = (false, error.localizedDescription)
+            reading: for kind in order {
+                let left = deadline.timeIntervalSinceNow
+                guard left > 6 else { note("\(kind.label): để lượt sau"); continue }
+                do {
+                    let items = try await reader.read(kind, limit: min(45, left))
+                    let fresh = await store(kind, items)
+                    note("\(kind.label): \(fresh) mới")
+                    ok = true
+                } catch is CancellationError {
+                    note("\(kind.label): bị dừng")
+                    break reading
+                } catch ReadError.needLogin {
+                    await sessionExpired()
+                    note("Hết phiên, cần đăng nhập lại")
+                    ok = false
+                    break reading
+                } catch {
+                    note("\(kind.label): \(error.localizedDescription)")
+                }
             }
             running = nil
         }
         running = (task, false)
         await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
-        return outcome
+        return (ok, parts.joined(separator: " · "))
+    }
+
+    /// Kết quả ghi được tới lúc này của một lượt nền còn dở.
+    func partialResult(_ id: UUID?) -> String? {
+        let result = data.runs.first { $0.id == id }?.result
+        return result == BackgroundRun().result ? nil : result
     }
 
     func setScheduleError(_ message: String?) {

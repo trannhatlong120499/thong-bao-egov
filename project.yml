@@ -7,8 +7,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "1.10.2"
-    CURRENT_PROJECT_VERSION: "18"
+    MARKETING_VERSION: "1.11.0"
+    CURRENT_PROJECT_VERSION: "19"
     TARGETED_DEVICE_FAMILY: "1"
 targets:
   EGovNotify:
@@ -24,7 +24,7 @@ targets:
     info:
       path: Info.plist
       properties:
-        CFBundleDisplayName: Thông báo eGov
+        CFBundleDisplayName: eGov
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CFBundleDevelopmentRegion: vi
@@ -37,9 +37,10 @@ targets:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
-        UIBackgroundModes: [fetch]
+        UIBackgroundModes: [fetch, processing, audio]
         BGTaskSchedulerPermittedIdentifiers:
           - com.canhan.thongbaoegov.refresh
+          - com.canhan.thongbaoegov.processing
         # iOS 17 trở xuống thiếu gốc Sectigo R46; việc xác minh nằm ở ServerTrust.swift.
         NSAppTransportSecurity:
           NSExceptionDomains:
