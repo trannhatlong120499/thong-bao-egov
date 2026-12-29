@@ -211,12 +211,12 @@ private fun Problem(text: String) = Row(Modifier.padding(horizontal = 16.dp, ver
 
 /** Chỉ hiện khi có việc cần người dùng để ý: phải đăng nhập lại hoặc đọc bị lỗi. */
 @Composable
-private fun Notice(kind: Kind) {
+private fun Notice(kind: Kind, listError: Boolean = false) {
     if (Model.data.needsLogin) TextButton({ Model.openLogin() }, Modifier.padding(horizontal = 8.dp)) {
         Icon(Icons.Filled.Person, null, tint = Red)
         Text("Phiên đã hết. Chạm để đăng nhập lại", Modifier.padding(start = 8.dp), color = Red)
     }
-    (Model.errors[kind] ?: Model.storageError)?.let { Problem(it) }
+    (Model.errors[kind].takeIf { !listError } ?: Model.storageError)?.let { Problem(it) }
 }
 
 @Composable
@@ -270,7 +270,7 @@ private fun DocumentsScreen(list: FullList, open: (DocumentPage) -> Unit, showSt
         PullToRefreshBox(false, refresh, Modifier.fillMaxSize()) {
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
                 item {
-                    Notice(kind)
+                    Notice(kind, list.error != null)
                     Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 6.dp), Arrangement.spacedBy(8.dp)) {
                         Chip("Tất cả ${(shown?.all ?: 0).grouped}", filter == Filter.all) { filter = Filter.all }
                         Chip("Chưa xem ${(shown?.unread ?: 0).grouped}", filter == Filter.unread) { filter = Filter.unread }
@@ -312,12 +312,13 @@ private fun DocRow(item: Item, kind: Kind, isNew: Boolean, click: () -> Unit) {
         Row(Modifier.padding(start = 10.dp, end = 12.dp, top = 9.dp, bottom = 9.dp)) {
             Box(Modifier.padding(top = 5.dp).size(8.dp).background(if (item.unread) colors.primary else Color.Transparent, CircleShape))
             Column(Modifier.padding(start = 8.dp).weight(1f), Arrangement.spacedBy(2.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                  Row(Modifier.weight(1f).padding(end = 8.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
                     Text(item.no.ifEmpty { "Chưa có số" }, Modifier.weight(1f, fill = false), color = colors.primary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (isNew) Badge("Mới", Red)
                     if (item.isUrgent) Badge(item.urgency, Orange)
                     if (item.secret) Icon(Icons.Filled.Lock, "Mật", Modifier.size(14.dp), tint = Red)
-                    Spacer(Modifier.weight(0.01f))
+                  }
                     Text(item.shownDay, color = colors.onSurfaceVariant, fontSize = 12.sp, maxLines = 1)
                 }
                 Text(item.title, fontSize = 15.sp, lineHeight = 20.sp, fontWeight = if (item.unread) FontWeight.SemiBold else FontWeight.Normal, maxLines = 3, overflow = TextOverflow.Ellipsis)

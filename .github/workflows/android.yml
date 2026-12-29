@@ -106,6 +106,20 @@ jobs:
           adb exec-out screencap -p > shots/release.png
           adb logcat -d -s AndroidRuntime | tail -40
           adb shell pidof com.canhan.egov
+          # Chạy nền: app bị dừng hẳn rồi Android gọi lại; mất mạng nên nhật ký phải ghi lỗi mạng chứ không sập.
+          adb shell input keyevent HOME; sleep 3; adb shell am kill com.canhan.egov; sleep 2
+          adb shell cmd jobscheduler run -f com.canhan.egov 1; sleep 20
+          adb shell am start -W -n com.canhan.egov/.MainActivity > /dev/null; sleep 12
+          adb shell input tap 1005 206; sleep 3; adb shell input tap 926 900; sleep 3
+          adb exec-out screencap -p > shots/always.png
+          adb shell dumpsys activity services com.canhan.egov | grep -E "KeepAliveService|isForeground"
+          adb shell dumpsys alarm | grep -A4 "com.canhan.egov" | head -20
+          adb shell input swipe 540 1900 540 300; sleep 2; adb exec-out screencap -p > shots/runs.png
+          # Có mạng, chưa đăng nhập: phải tới trang đăng nhập mà không lỗi chứng chỉ. Không nhập gì.
+          adb shell svc wifi enable; adb shell svc data enable; sleep 8
+          adb shell am force-stop com.canhan.egov; adb shell am start -W -n com.canhan.egov/.MainActivity > /dev/null; sleep 40
+          adb exec-out screencap -p > shots/online.png
+          adb logcat -d -s AndroidRuntime | tail -40
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: android-screenshots, path: shots }
