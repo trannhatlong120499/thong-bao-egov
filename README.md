@@ -1,4 +1,4 @@
-# eGov (iOS, dùng cá nhân)
+# eGov (iOS và Android, dùng cá nhân)
 
 App chỉ đọc, theo dõi văn bản đến, văn bản đi và lịch họp trên eGov Lào Cai. Không phải sản phẩm chính thức của eGov.
 
@@ -23,6 +23,14 @@ App chỉ đọc, theo dõi văn bản đến, văn bản đi và lịch họp t
 - **Mặc định:** iOS tự quyết định lúc nào chạy, có thể cách nhau nhiều giờ. Cần bật **Làm mới ứng dụng trong nền**. Mỗi lượt đọc văn bản đến và đi trước, còn thời gian thì đọc lịch họp.
 - **Luôn chạy ngầm** (bánh răng, mặc định tắt): app phát âm thanh câm để không bị tạm dừng và tự kiểm tra khoảng 15 phút một lần. Tốn pin hơn.
 - Vuốt tắt hẳn app thì cả hai cách đều ngừng. Lời nhắc họp đã đặt sẵn vẫn báo đúng giờ.
+
+## Bản Android
+
+- Mã trong `android/` (Kotlin, Jetpack Compose), dùng chung `Resources/reader.js` với bản iOS. Android 8 trở lên.
+- Lấy APK: **Actions > Android > lượt mới nhất > Artifacts > eGov-apk**.
+- Khoá ký nằm ở `android/keystore/` trên máy của chủ kho (không đưa lên Git) và trong Secrets `EGOV_KEY_P12`, `EGOV_KEY_PASSWORD`. Mất khoá thì bản sau không cài đè được.
+- Chạy nền: Android tự gọi khoảng 15 phút một lần; **Luôn chạy ngầm** dùng thông báo cố định để không bị dừng.
+- `.docx`, `.xlsx` xem nhanh trong app (chữ và bảng); tệp Office khác mở bằng ứng dụng khác.
 
 ## Mã nguồn
 
