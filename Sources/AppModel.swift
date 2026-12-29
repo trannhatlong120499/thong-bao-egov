@@ -72,6 +72,7 @@ final class AppModel: ObservableObject {
         Storage.excludeWebKitFromBackup()
         guard !demo else { return }
         KeepAlive.shared.start()
+        BackgroundRefresh.schedule()
         await Notifier.requestPermission()
         // Lần trước bị lỗi hoặc hết phiên thì vẫn kiểm tra lại ngay.
         guard Self.isDue(last: lastCheck, now: Date()) || data.needsLogin || !errors.isEmpty else { return }
@@ -89,6 +90,8 @@ final class AppModel: ObservableObject {
     func checkAll() async {
         guard !demo else { return }
         while let current = running {
+            // Lượt nền còn dở thì dừng, để người dùng khỏi phải đợi nó.
+            if !current.full { current.task.cancel() }
             await current.task.value
             // Lượt cũ bị iOS cắt ngang khi rời app thì phải đọc lại.
             if current.full && !current.task.isCancelled { return }
@@ -179,7 +182,7 @@ final class AppModel: ObservableObject {
         save()
 
         var parts: [String] = []
-        var ok = false
+        var ok = false, done = 0
         // Ghi dần vào nhật ký, để iOS cắt ngang thì vẫn biết đã đọc tới đâu.
         func note(_ text: String) {
             parts.append(text)
@@ -194,6 +197,7 @@ final class AppModel: ObservableObject {
                     let fresh = await store(kind, items)
                     note("\(kind.label): \(fresh) mới")
                     ok = true
+                    done += 1
                 } catch is CancellationError {
                     note("\(kind.label): bị dừng")
                     break reading
@@ -206,6 +210,8 @@ final class AppModel: ObservableObject {
                     note("\(kind.label): \(error.localizedDescription)")
                 }
             }
+            // Đọc đủ cả ba danh sách thì mở app trong 10 phút tới khỏi cập nhật lại.
+            if done == order.count { lastCheck = Date() }
             running = nil
         }
         running = (task, false)
@@ -229,7 +235,8 @@ final class AppModel: ObservableObject {
 
     @discardableResult
     private func store(_ kind: SourceKind, _ items: [Item]) async -> Int {
-        let (snapshot, fresh) = Snapshot.merge(old: data.lists[kind.rawValue], items: items, kind: kind, now: Date())
+        var (snapshot, fresh) = Snapshot.merge(old: data.lists[kind.rawValue], items: items, kind: kind, now: Date())
+        snapshot.total = reader.total
         data.lists[kind.rawValue] = snapshot
         data.needsLogin = false
         errors[kind] = nil

@@ -1,9 +1,10 @@
 // Hai hàm này chạy BÊN TRONG trang eGov và chỉ đọc nội dung đang hiển thị.
 // Không đọc cookie, mã xác thực hay mật khẩu; không mở hoặc xử lý văn bản.
-// Mỗi hàm phải tự chứa đủ mọi thứ vì Chrome chép nguyên hàm sang trang.
 
 function readDocs(path) {
   if (location.pathname !== path) return { ready: false };
+  const box = docTable();
+  if (box && box.querySelector('.table-loading-overlay')) return { ready: false };
   const txt = (e) => (e ? e.textContent.replace(/\s+/g, ' ').trim() : '');
   const norm = (s) => s.normalize('NFC').toLowerCase();
   for (const table of document.querySelectorAll('table')) {
@@ -51,7 +52,7 @@ function readDocs(path) {
     }
     // Văn bản đi không có cột trạng thái: khi trong bảng có dòng tô đỏ thì các dòng còn lại là đã xem.
     if (path.includes('xem-di') && items.some((x) => x.unread)) for (const x of items) x.viewed = !x.unread;
-    return { ready: true, items };
+    return { ready: true, items, total: totalOf(box) };
   }
   return { ready: false };
 }
@@ -100,6 +101,11 @@ function docTable() {
   });
 }
 
+function totalOf(box) {
+  const m = box && box.textContent.normalize('NFC').match(/Tổng số:\s*([\d.,]+)/);
+  return m ? parseInt(m[1].replace(/\D/g, ''), 10) : null;
+}
+
 function nextLink(box) {
   const a = box.querySelector('.pagination a[title="Trang sau"]');
   return a && !a.closest('li').classList.contains('disabled') ? a : null;
@@ -110,13 +116,12 @@ function readPage(path) {
   const box = r.ready && docTable();
   if (!box || box.querySelector('.table-loading-overlay')) return { ready: false };
   const active = box.querySelector('.pagination li.active');
-  const total = box.textContent.normalize('NFC').match(/Tổng số:\s*([\d.,]+)/);
   return {
     ready: true,
     items: r.items,
     page: active ? parseInt(active.textContent, 10) || 1 : 1,
     hasNext: !!nextLink(box),
-    total: total ? parseInt(total[1].replace(/\D/g, ''), 10) : r.items.length,
+    total: r.total ?? r.items.length,
   };
 }
 

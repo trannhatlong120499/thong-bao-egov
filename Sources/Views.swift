@@ -223,23 +223,22 @@ struct DocRow: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Circle().fill(item.unread ? Color.accentColor : .clear).frame(width: 9, height: 9)
+            Circle().fill(item.unread ? Color.accentColor : .clear).frame(width: 8, height: 8)
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(item.no.isEmpty ? "Chưa có số" : item.no)
-                        .font(.subheadline.weight(.semibold)).foregroundStyle(Color.accentColor).lineLimit(1)
+                        .font(.footnote.weight(.semibold)).foregroundStyle(Color.accentColor).lineLimit(1)
                     if isNew { Badge(text: "Mới", color: .red) }
                     if item.isUrgent { Badge(text: item.urgency, color: .orange) }
                     if item.secret { Image(systemName: "lock.fill").font(.caption).foregroundStyle(.red).accessibilityLabel("Mật") }
                     Spacer(minLength: 4)
-                    Text(day).font(.footnote).foregroundStyle(.secondary).fixedSize()
+                    Text(day).font(.caption).foregroundStyle(.secondary).fixedSize()
                 }
-                Text(item.title).font(.body.weight(item.unread ? .semibold : .regular)).lineLimit(3)
-                if !details.isEmpty { Text(details).font(.footnote).foregroundStyle(.secondary).lineLimit(1) }
+                Text(item.title).font(.subheadline.weight(item.unread ? .semibold : .regular)).lineLimit(3)
+                if !details.isEmpty { Text(details).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
             }
         }
-        .padding(.vertical, 4)
         .accessibilityElement(children: .combine)
         .accessibilityValue(item.unread ? "Chưa xem" : "")
     }

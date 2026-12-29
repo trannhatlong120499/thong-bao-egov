@@ -40,6 +40,11 @@ final class Reader: NSObject, WKNavigationDelegate {
     static let pageSize = CGSize(width: 1280, height: 900)
     static let loginPath = "/account/login"
 
+    private static let noFocus = """
+    HTMLElement.prototype.focus = function () {};
+    document.addEventListener('focusin', (e) => { if (e.target.blur) e.target.blur(); }, true);
+    """
+
     let webView: WKWebView
     private let script: String
     private var fallbackWindow: UIWindow?
@@ -48,10 +53,14 @@ final class Reader: NSObject, WKNavigationDelegate {
     private(set) var failure: ReadError?
     /// Các dòng của trang vừa đọc, để biết trang sau đã thật sự hiện ra.
     private var shown: [Item] = []
+    /// Tổng số văn bản eGov ghi ở trang vừa đọc bằng `read`.
+    private(set) var total: Int?
 
     override init() {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
+        // Bấm ô chọn số dòng thì eGov đặt con trỏ vào ô nhập của nó, làm bàn phím bật lên dù trang đang ẩn.
+        config.userContentController.addUserScript(WKUserScript(source: Reader.noFocus, injectionTime: .atDocumentStart, forMainFrameOnly: false))
         // Khung rộng như máy tính để trang hiện đủ cột.
         webView = WKWebView(frame: CGRect(origin: .zero, size: Reader.pageSize), configuration: config)
         script = Bundle.main.url(forResource: "reader", withExtension: "js")
@@ -66,10 +75,11 @@ final class Reader: NSObject, WKNavigationDelegate {
     func read(_ kind: SourceKind, limit: TimeInterval = 45,
               load: ((WKWebView) -> WKNavigation?)? = nil) async throws -> [Item] {
         try await open(kind.url, load)
-        let result: ReadResult = try await poll("\(kind.jsFunction)(\"\(kind.path)\")", limit: limit) {
-            // Bảng trống có thể chỉ là chưa tải xong, nên chờ lâu hơn.
-            $0.items.map { $0.isEmpty ? 8 : 3 }
+        let result: ReadResult = try await poll("\(kind.jsFunction)(\"\(kind.path)\")", limit: limit, every: 0.5) {
+            // Bảng trống có thể chỉ là chưa tải xong, nên chờ lâu hơn (8 giây).
+            $0.items.map { $0.isEmpty ? 16 : 3 }
         }
+        total = result.total
         return result.items ?? []
     }
 

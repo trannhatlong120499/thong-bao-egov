@@ -81,10 +81,12 @@ struct ListSync {
         self.total = max(total ?? 0, pages.items.count)
     }
 
+    var hasEverything: Bool { hasBase && all.items.count + gap == total }
+
     /// Danh sách cũ cộng phần vừa đọc đã khớp tổng số của eGov thì không còn văn bản nào sót.
     /// Đọc thêm tới văn bản đã xem (tối đa 3 trang) để cập nhật dấu chưa xem.
     var isUpToDate: Bool {
-        hasBase && all.items.count + gap == total && (pageCount >= 3 || pages.items.contains { !$0.unread })
+        hasEverything && (pageCount >= 3 || pages.items.contains { !$0.unread })
     }
 
     /// Danh sách cũ gộp phần mới, dùng khi `isUpToDate`.

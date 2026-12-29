@@ -28,6 +28,8 @@ final class FullList: ObservableObject {
     private var saved: SavedList?
     /// Đã đối chiếu với eGov từ khi mở app.
     private(set) var synced = false
+    /// Người dùng tự bấm tải lại toàn bộ.
+    private var forced = false
     private var restored = false
     private var absorbedAt: Date?
     /// Chỗ dở của lượt tải hết bị lỗi giữa chừng, để Thử lại thì tải tiếp.
@@ -42,7 +44,8 @@ final class FullList: ObservableObject {
     var isEmpty: Bool { items.isEmpty && !complete }
     /// Việc đang làm, để hiện khung tải.
     var loadState: LoadState? {
-        guard busy else { return nil }
+        // Đã có đủ danh sách thì đối chiếu lặng lẽ, vẫn xem được bình thường.
+        guard busy, !(complete && term.isEmpty && !forced) else { return nil }
         if !term.isEmpty { return LoadState(title: "Đang tìm trên eGov") }
         guard loadingAll, loaded > 0 else { return LoadState(title: "Đang cập nhật \(kind.label.lowercased())", firstTime: !complete) }
         return LoadState(title: "Đang tải \(kind.label.lowercased())", loaded: loaded, total: total, remaining: remaining, firstTime: !complete)
@@ -80,6 +83,22 @@ final class FullList: ObservableObject {
         guard term.isEmpty, let all = saved?.items else { return }
         items = all
         total = max(total, all.count)
+    }
+
+    /// Lượt kiểm tra vừa đọc trang đầu của chính danh sách này: khớp tổng số thì khỏi mở eGov lần nữa.
+    func catchUp(_ snapshot: Snapshot?) async -> Bool {
+        guard !busy, term.isEmpty, let snapshot, let count = snapshot.total, let saved, !saved.isOld() else { return false }
+        var sync = ListSync(kind, base: saved.items, gap: saved.gap)
+        sync.add(snapshot.items, total: count)
+        guard sync.hasEverything else { return false }
+        self.saved = SavedList(items: sync.updated, gap: saved.gap, fullAt: saved.fullAt)
+        items = self.saved?.items ?? []
+        total = items.count
+        synced = true
+        error = nil
+        absorbedAt = snapshot.updatedAt
+        await store()
+        return true
     }
 
     /// Mở xem thì eGov tự ghi nhận đã xem; đổi ngay trên danh sách, khỏi tải lại.
@@ -145,6 +164,7 @@ final class FullList: ObservableObject {
 
     private func run(everything: Bool = false, _ first: @escaping () async throws -> PageResult) async {
         guard !busy else { return }
+        forced = everything
         busy = true
         let started = epoch, isFull = term.isEmpty
         error = nil
@@ -393,6 +413,7 @@ struct DocumentsScreen: View {
     private func checked() async {
         if !AppModel.shared.demo { await list.restore() }
         guard model.lastCheck != nil else { return }
-        if !list.synced || list.error != nil { await list.reload() } else { list.absorb(snapshot) }
+        if list.synced, list.error == nil { return list.absorb(snapshot) }
+        if await !list.catchUp(snapshot) { await list.reload() }
     }
 }

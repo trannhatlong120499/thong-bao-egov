@@ -56,7 +56,7 @@ final class ReaderTests: XCTestCase {
     /// Mô phỏng Văn bản đi: 265 văn bản, 208 chưa xem đứng trước, 57 đã xem dồn cuối; 10 dòng mỗi trang.
     /// Số trang đổi trước khi dữ liệu về, đợi 1,5 giây rồi mới tìm hoặc đổi số dòng.
     private let bigTable = """
-    <div class="data-table-container"><ng-select><div class="ng-select-container"><div class="ng-value">10</div></div></ng-select><input name="term">
+    <div class="data-table-container"><ng-select><div class="ng-select-container"><div class="ng-value">10</div><input id="pick"></div></ng-select><input name="term">
     <table><thead><tr><th>Số ký hiệu</th><th>Trích yếu</th><th>Số đi</th><th>Ngày Ban Hành</th></tr>
     <tr><th><input id="fno"></th><th><input id="ftitle"></th><th><input></th><th><input></th></tr></thead><tbody id="rows"></tbody></table>
     <div id="sum"></div><ul class="pagination"><li id="cur" class="active"></li><li id="next"><a title="Trang sau">›</a></li></ul></div><div id="panel"></div>
@@ -77,7 +77,7 @@ final class ReaderTests: XCTestCase {
     const later = () => { clearTimeout(timer); page = 1; timer = setTimeout(draw, 1500); };
     $('#next a').onclick = () => { page++; draw(); };
     document.querySelectorAll('input').forEach((i) => i.onkeyup = later);
-    $('.ng-select-container').onmousedown = () => setTimeout(() => {
+    $('.ng-select-container').onmousedown = () => $('#pick').focus() || setTimeout(() => {
       $('#panel').innerHTML = '<div class="ng-dropdown-panel">' + [10, 50, 100, 200].map((n) => `<div class="ng-option">${n}</div>`).join('') + '</div>';
       document.querySelectorAll('.ng-option').forEach((o) => o.onclick = () => { size = +o.textContent; $('.ng-value').textContent = size; $('#panel').innerHTML = ''; later(); });
     }, 100);
@@ -88,6 +88,8 @@ final class ReaderTests: XCTestCase {
     func testWholeListIsLoadedThenSortedByDate() async throws {
         let list = FullList(kind: .docOut)
         await list.reload { [bigTable] in $0.loadHTMLString(bigTable, baseURL: SourceKind.docOut.url) }
+        let focused = try await list.reader.webView.evaluateJavaScript("document.activeElement.tagName") as? String
+        XCTAssertEqual(focused, "BODY", "trang ẩn giữ con trỏ thì bàn phím tự bật")
         XCTAssertNil(list.error)
         XCTAssertTrue(list.complete && list.synced && !list.busy)
         XCTAssertEqual([list.items.count, list.total], [265, 265])
@@ -104,6 +106,26 @@ final class ReaderTests: XCTestCase {
         // Cột "Số ký hiệu" cố tình không lọc được để thử ô tìm nhanh.
         await list.search("DX56", .number)
         XCTAssertEqual(list.items.map(\.no), ["DX56"])
+
+        // Trang đầu của lượt kiểm tra khớp tổng số thì không cần mở eGov nữa.
+        await list.search("", .all)
+        var new = Item()
+        new.no = "MOI"; new.title = "Mẫu mới"; new.issued = "27/12/2026"; new.unread = true
+        var snapshot = Snapshot(items: [new] + list.items.prefix(9))
+        snapshot.total = 270
+        let missing = await list.catchUp(snapshot)
+        XCTAssertFalse(missing, "còn thiếu văn bản thì phải tải tiếp")
+        XCTAssertEqual(list.items.count, 265)
+        snapshot.total = 266
+        let done = await list.catchUp(snapshot)
+        XCTAssertTrue(done && list.items.count == 266 && list.items.first?.no == "MOI")
+        XCTAssertNil(list.loadState)
+    }
+
+    func testCheckReadsTotal() async throws {
+        let reader = Reader()
+        let items = try await reader.read(.docOut) { [bigTable] in $0.loadHTMLString(bigTable, baseURL: SourceKind.docOut.url) }
+        XCTAssertEqual([items.count, reader.total], [10, 265])
     }
 
     func testAttachmentIsDownloadedForPreview() async throws {

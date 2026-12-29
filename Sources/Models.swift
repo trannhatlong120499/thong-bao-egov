@@ -213,6 +213,7 @@ protocol PageReply: Decodable {
 struct ReadResult: PageReply {
     var ready: Bool
     var items: [Item]?
+    var total: Int?
 }
 
 struct PageResult: PageReply {
@@ -230,6 +231,8 @@ struct Snapshot: Codable {
     var updatedAt = Date()
     /// Địa chỉ đã đọc. Đổi sang mục khác thì lần đầu chỉ ghi nhớ, không báo.
     var source: String?
+    /// Tổng số văn bản eGov ghi lúc đọc, để biết danh sách đầy đủ có thiếu gì không.
+    var total: Int?
 
     func isNew(_ item: Item, _ kind: SourceKind, now: Date = Date()) -> Bool {
         let at = seen[item.key(kind)] ?? 0
