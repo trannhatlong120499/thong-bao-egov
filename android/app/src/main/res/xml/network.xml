@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+    <!-- Máy chủ đăng nhập dùng gốc Sectigo R46 mà máy đời cũ chưa có. Chỉ bổ sung chứng chỉ công khai của Sectigo,
+         chỉ cho tên miền này; mọi kiểm tra SSL khác giữ nguyên. -->
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="false">id.vnpthub.vn</domain>
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="@raw/sectigo_r46" />
+        </trust-anchors>
+    </domain-config>
+</network-security-config>
