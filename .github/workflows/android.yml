@@ -62,9 +62,11 @@ jobs:
           bin="$ANDROID_HOME/cmdline-tools/latest/bin"
           image="system-images;android-34;google_apis;x86_64"
           yes | "$bin/sdkmanager" --install emulator platform-tools "$image" > /dev/null
+          export ANDROID_AVD_HOME="$HOME/.android/avd"; mkdir -p "$ANDROID_AVD_HOME"
           echo no | "$bin/avdmanager" create avd -n phone -k "$image" -d pixel_6
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
-          nohup "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 3072 > emulator.log 2>&1 &
+          setsid nohup "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 3072 > emulator.log 2>&1 &
+          sleep 15; cat emulator.log; pgrep -f qemu-system > /dev/null || { ls -lR "$ANDROID_AVD_HOME" /dev/kvm; exit 1; }
       - name: Build
         working-directory: android
         run: |
@@ -74,7 +76,7 @@ jobs:
           ~/$GRADLE/bin/gradle --console=plain :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease
       - name: Web tests
         run: |
-          timeout 300 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
+          timeout 300 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done' || { tail -40 emulator.log; adb devices; ls -l /dev/kvm; ls ~/.android ~/.config/.android/avd; exit 1; }
           adb shell settings put global window_animation_scale 0
           out=android/app/build/outputs/apk
           adb install -r $out/debug/app-debug.apk
