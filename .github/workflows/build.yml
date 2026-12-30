@@ -28,6 +28,9 @@ jobs:
           app=build/Build/Products/Release-iphoneos/EGovNotify.app
           test -f "$app/reader.js"
           plutil -p "$app/Info.plist"
+          # Thiếu phần mô tả này thì Phím tắt không thấy lệnh.
+          find "$app/Metadata.appintents" -type f
+          grep -q CheckIntent "$app/Metadata.appintents/extract.actionsdata"
           plutil -extract BGTaskSchedulerPermittedIdentifiers.0 raw "$app/Info.plist" | grep -qx com.canhan.thongbaoegov.refresh
           plutil -extract UIBackgroundModes.0 raw "$app/Info.plist" | grep -qx fetch
           plutil -extract BGTaskSchedulerPermittedIdentifiers.1 raw "$app/Info.plist" | grep -qx com.canhan.thongbaoegov.processing

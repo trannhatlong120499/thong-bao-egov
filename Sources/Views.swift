@@ -312,6 +312,11 @@ struct StatusScreen: View {
                     Text("Bật: cứ khoảng 15 phút app tự xem văn bản mới, tốn pin hơn. Tắt: iOS tự chọn lúc cho chạy, có thể rất thưa. Cả hai cách đều ngừng nếu bạn vuốt tắt hẳn app.")
                 }
                 Section {
+                    Link("Mở ứng dụng Phím tắt", destination: URL(string: "shortcuts://")!)
+                } header: { Text("Kiểm tra theo giờ, ít tốn pin") } footer: {
+                    Text("Trong Phím tắt: Tự động hoá > dấu + > Thời gian trong ngày, chọn giờ và Chạy ngay, rồi chọn lệnh Kiểm tra eGov. Dùng cách này thì có thể tắt Luôn chạy ngầm.")
+                }
+                Section {
                     Button("Tải lại toàn bộ văn bản") {
                         model.reloadEverything()
                         dismiss()

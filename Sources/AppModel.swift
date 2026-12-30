@@ -172,6 +172,7 @@ final class AppModel: ObservableObject {
 
     /// Đọc lần lượt các danh sách cho tới khi hết `seconds`.
     func checkInBackground(_ id: UUID?, seconds: TimeInterval) async -> (ok: Bool, result: String) {
+        guard !demo else { return (true, "Dữ liệu mẫu") }
         guard loaded else { return (false, "Máy chưa mở khoá lần đầu, chưa đọc được dữ liệu") }
         guard !showLogin else { return (false, "Bỏ qua: đang mở màn hình đăng nhập") }
         guard running == nil else { return (true, "Bỏ qua: app đang tự kiểm tra") }

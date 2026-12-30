@@ -70,6 +70,14 @@ final class LogicTests: XCTestCase {
         XCTAssertTrue(KeepAlive.isDue(last: Date(timeIntervalSinceNow: -901), now: Date()))
     }
 
+    @MainActor func testShortcutRunsWithoutOpeningAppAndIsLogged() async throws {
+        XCTAssertFalse(CheckIntent.openAppWhenRun)
+        let result = try await CheckIntent().perform()
+        XCTAssertEqual(result.value, "Dữ liệu mẫu")
+        XCTAssertEqual(AppModel.shared.data.runs.first?.result, "Phím tắt · Dữ liệu mẫu")
+        XCTAssertNotNil(AppModel.shared.data.runs.first?.end)
+    }
+
     func testMeetingTimeLeftAndUrgency() {
         var x = meeting("2030-01-03", "08:00")
         x.end = "09:30"

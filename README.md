@@ -22,6 +22,7 @@ App chỉ đọc, theo dõi văn bản đến, văn bản đi và lịch họp t
 
 - **Mặc định:** iOS tự quyết định lúc nào chạy, có thể cách nhau nhiều giờ. Cần bật **Làm mới ứng dụng trong nền**. Mỗi lượt đọc văn bản đến và đi trước, còn thời gian thì đọc lịch họp.
 - **Luôn chạy ngầm** (bánh răng, mặc định tắt): app phát âm thanh câm để không bị tạm dừng và tự kiểm tra khoảng 15 phút một lần. Tốn pin hơn.
+- **Phím tắt** (ít tốn pin): trong ứng dụng Phím tắt của iOS, tạo Tự động hoá theo giờ, chọn Chạy ngay và lệnh **Kiểm tra eGov**. App đọc ở nền khoảng 25 giây rồi ngủ tiếp.
 - Vuốt tắt hẳn app thì cả hai cách đều ngừng. Lời nhắc họp đã đặt sẵn vẫn báo đúng giờ.
 
 ## Bản Android
