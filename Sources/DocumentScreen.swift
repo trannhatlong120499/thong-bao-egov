@@ -198,7 +198,7 @@ struct DocumentScreen: View {
                         if page.item.documentURL != nil {
                             Button { showWeb = true } label: { Label("Mở trang eGov", systemImage: "safari") }
                         }
-                    } label: { Label("Thêm", systemImage: "ellipsis.circle") }
+                    } label: { Label("Thêm", systemImage: moreIcon) }
                 }
             }
         }
@@ -236,7 +236,7 @@ struct DocumentScreen: View {
             if full {
                 Button { setFull(false) } label: {
                     Image(systemName: "arrow.down.right.and.arrow.up.left").font(.body.weight(.semibold))
-                        .frame(width: 44, height: 44).background(.regularMaterial, in: Circle())
+                        .frame(width: 44, height: 44).contentShape(Circle()).glassFloat(in: Circle(), interactive: true)
                 }
                 .accessibilityLabel("Thoát toàn màn hình")
                 .padding(12)
@@ -252,20 +252,23 @@ struct DocumentScreen: View {
         let files = model.detail?.files ?? []
         if files.count > 1, !full {
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(files.indices, id: \.self) { i in
-                        Button { model.selected = i } label: {
-                            Label(files[i].name, systemImage: files[i].icon)
-                                .font(.footnote).lineLimit(1).frame(maxWidth: 220)
-                                .padding(.horizontal, 12).padding(.vertical, 7)
-                                .foregroundStyle(i == model.selected ? Color.white : Color.primary)
-                                .background(i == model.selected ? Color.accentColor : Color(.secondarySystemBackground), in: Capsule())
+                GlassGroup {
+                    HStack(spacing: 8) {
+                        ForEach(files.indices, id: \.self) { i in
+                            Button { withAnimation(.snappy) { model.selected = i } } label: {
+                                Label(files[i].name, systemImage: files[i].icon)
+                                    .font(.footnote).lineLimit(1).frame(maxWidth: 220)
+                                    .padding(.horizontal, 12).padding(.vertical, 8)
+                                    .glassChip(on: i == model.selected)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityAddTraits(i == model.selected ? .isSelected : [])
                         }
-                        .accessibilityAddTraits(i == model.selected ? .isSelected : [])
                     }
+                    .padding(.horizontal)
+                    .padding(.top, 2)
+                    .padding(.bottom, 10)
                 }
-                .padding(.horizontal)
-                .padding(.bottom, 8)
             }
         }
         if !full { Divider() }
@@ -390,7 +393,7 @@ private struct PDFFile: View {
                 if count > 1 {
                     Text("\(page) / \(count)").font(.footnote.monospacedDigit())
                         .padding(.horizontal, 12).padding(.vertical, 6)
-                        .background(.regularMaterial, in: Capsule())
+                        .glassFloat(in: Capsule())
                         .padding(.bottom, 24)
                         .accessibilityLabel("Trang \(page) trên \(count)")
                 }

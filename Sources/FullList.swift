@@ -307,11 +307,15 @@ struct DocumentsScreen: View {
                 Section {
                     VStack(alignment: .leading, spacing: 10) {
                         ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 8) {
-                                chip("Tất cả", shown?.all ?? 0, .all)
-                                chip("Chưa xem", shown?.unread ?? 0, .unread)
-                                // Văn bản đi trên eGov không có cột cấp độ.
-                                if (shown?.urgent ?? 0) > 0 || filter == .urgent { chip("Khẩn", shown?.urgent ?? 0, .urgent) }
+                            GlassGroup {
+                                HStack(spacing: 8) {
+                                    chip("Tất cả", shown?.all ?? 0, .all)
+                                    chip("Chưa xem", shown?.unread ?? 0, .unread)
+                                    // Văn bản đi trên eGov không có cột cấp độ.
+                                    if (shown?.urgent ?? 0) > 0 || filter == .urgent { chip("Khẩn", shown?.urgent ?? 0, .urgent) }
+                                }
+                                // Chừa chỗ cho viền và bóng của kính, không thì bị cắt.
+                                .padding(.vertical, 6).padding(.horizontal, 2)
                             }
                         }
                         if list.loadingAll {
@@ -383,12 +387,11 @@ struct DocumentsScreen: View {
 
     private func chip(_ title: String, _ count: Int, _ value: DocFilter) -> some View {
         let on = filter == value
-        return Button { filter = value } label: {
+        return Button { withAnimation(.snappy) { filter = value } } label: {
             Text("\(title) \(Text(count.grouped).monospacedDigit())")
                 .font(.subheadline.weight(on ? .semibold : .regular))
                 .padding(.horizontal, 14).padding(.vertical, 8)
-                .foregroundStyle(on ? Color.white : Color.primary)
-                .background(on ? Color.accentColor : Color(.secondarySystemBackground), in: Capsule())
+                .glassChip(on: on)
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(on ? .isSelected : [])

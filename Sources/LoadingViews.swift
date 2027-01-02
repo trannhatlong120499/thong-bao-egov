@@ -22,7 +22,7 @@ struct LoadingOverlay: View {
     var body: some View {
         ZStack {
             Rectangle().fill(.ultraThinMaterial).ignoresSafeArea()
-            Color.black.opacity(0.28).ignoresSafeArea()
+            Color.black.opacity(0.12).ignoresSafeArea()
             VStack(spacing: 20) {
                 LoadingRing(part: state.total > 0 ? min(1, Double(state.loaded) / Double(state.total)) : nil, icon: icon)
                 VStack(spacing: 6) {
@@ -43,8 +43,7 @@ struct LoadingOverlay: View {
             }
             .padding(28)
             .frame(maxWidth: 330)
-            .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: 30, style: .continuous))
-            .shadow(color: .black.opacity(0.3), radius: 34, y: 14)
+            .glassCard(radius: 36)
             .padding(24)
         }
         .contentShape(Rectangle())

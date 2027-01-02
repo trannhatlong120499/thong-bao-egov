@@ -9,6 +9,14 @@ struct RootView: View {
     /// Khung tải đang hiện; giữ thêm một nhịp để không nháy giữa hai bước.
     @State private var overlay: LoadState?
     @State private var overlayHidden = false
+    @State private var now = Date()
+
+    /// Cuộc họp đang diễn ra hoặc bắt đầu trong 12 giờ tới.
+    private var nextMeeting: Item? {
+        (model.data.lists[SourceKind.meeting.rawValue]?.items ?? [])
+            .filter { $0.timeLeft(now: now) != nil && $0.startDate! < now.addingTimeInterval(12 * 3600) }
+            .min { $0.startDate! < $1.startDate! }
+    }
 
     var body: some View {
         ZStack {
@@ -19,6 +27,9 @@ struct RootView: View {
                         .tabItem { Label(kind.label, systemImage: kind.icon) }
                         .tag(kind)
                 }
+            }
+            .modernTabs(showAccessory: nextMeeting != nil && model.tab != .meeting && model.reading[model.tab] != true) {
+                if let nextMeeting { NextMeetingBar(item: nextMeeting) { model.tab = .meeting } }
             }
             .background(Color(.systemBackground).ignoresSafeArea())
             .accessibilityHidden(overlay != nil)
@@ -32,6 +43,13 @@ struct RootView: View {
             }
         }
         .task(id: model.overlay) { await updateOverlay(model.overlay) }
+        .task {
+            // Mỗi phút xem lại cuộc họp nào sắp tới.
+            while !Task.isCancelled {
+                now = Date()
+                try? await Task.sleep(nanoseconds: 60_000_000_000)
+            }
+        }
         .onAppear { phaseChanged(phase) }
         .onChange(of: phase) { phaseChanged($0) }
         .alert("Phiên đăng nhập đã hết", isPresented: $model.askLogin) {
@@ -81,6 +99,33 @@ struct RootView: View {
             BackgroundRefresh.schedule()
         default: break
         }
+    }
+}
+
+/// Thanh kính nhỏ trên thanh tab; chạm để sang Lịch họp.
+private struct NextMeetingBar: View {
+    let item: Item
+    let open: () -> Void
+
+    var body: some View {
+        Button(action: open) {
+            // Tính lại mỗi phút để "Còn … phút" luôn đúng.
+            TimelineView(.periodic(from: .now, by: 60)) { context in
+                HStack(spacing: 10) {
+                    Image(systemName: "calendar").font(.body.weight(.semibold)).foregroundStyle(Color.accentColor)
+                    Text("\(Text(item.start).font(.subheadline.bold().monospacedDigit())) \(item.title)")
+                        .font(.subheadline).lineLimit(1)
+                    Spacer(minLength: 4)
+                    Text(item.timeLeft(now: context.date) ?? "").font(.caption.weight(.semibold))
+                        .foregroundStyle(Color.accentColor).fixedSize()
+                }
+                .padding(.horizontal, 16)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Rectangle())
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Mở Lịch họp")
     }
 }
 
@@ -261,20 +306,31 @@ private struct MeetingRow: View {
     let now: Date
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 6) {
-                Text(item.end.isEmpty ? item.start : "\(item.start) – \(item.end)")
-                    .font(.headline.monospacedDigit()).foregroundStyle(isNext ? Color.accentColor : .primary)
-                Spacer()
-                if isNew { Badge(text: "Mới", color: .red) }
-                if isNext, let left = item.timeLeft(now: now) { Badge(text: left, color: .accentColor) }
+        HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .trailing, spacing: 2) {
+                Text(item.start).font(.headline.monospacedDigit()).foregroundStyle(isNext ? Color.accentColor : .primary)
+                if !item.end.isEmpty { Text(item.end).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary) }
             }
-            Text(item.title).font(.body.weight(isNext ? .semibold : .regular))
-            Detail(icon: "mappin.and.ellipse", text: item.place)
-            Detail(icon: "person", text: item.host)
-            Detail(icon: "person.3", text: item.people)
+            .fixedSize()
+            .frame(minWidth: 48, alignment: .trailing)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(item.end.isEmpty ? item.start : "\(item.start) đến \(item.end)")
+            Capsule().fill(isNext ? Color.accentColor : Color.secondary.opacity(0.35)).frame(width: 4)
+            VStack(alignment: .leading, spacing: 5) {
+                if isNew || isNext {
+                    HStack(spacing: 6) {
+                        if isNext, let left = item.timeLeft(now: now) { Badge(text: left, color: .accentColor) }
+                        if isNew { Badge(text: "Mới", color: .red) }
+                    }
+                }
+                Text(item.title).font(.body.weight(isNext ? .semibold : .regular))
+                Detail(icon: "mappin.and.ellipse", text: item.place)
+                Detail(icon: "person", text: item.host)
+                Detail(icon: "person.3", text: item.people)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, 4)
         .opacity(item.startDate != nil && item.timeLeft(now: now) == nil ? 0.5 : 1)
         .listRowBackground(isNext ? Color.accentColor.opacity(0.1) : nil)
     }
