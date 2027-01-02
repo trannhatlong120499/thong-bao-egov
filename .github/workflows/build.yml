@@ -44,23 +44,29 @@ jobs:
           path: out/ThongBaoEGov.ipa
           if-no-files-found: error
 
+  # Hai nhóm bài và phần chụp ảnh không phụ thuộc nhau nên chạy song song.
   test:
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [LogicTests, ReaderTests]
     runs-on: xcode-27
-    timeout-minutes: 30
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - run: xcodebuild -version && brew install xcodegen
       - run: xcodegen generate
       - name: Test
-        timeout-minutes: 15
+        timeout-minutes: 14
         run: |
           set -o pipefail
-          # Bị treo thì sau 10 phút ghi lại app đang kẹt ở đâu.
-          (sleep 600; sample EGovNotify 3 -file sample.txt) > /dev/null 2>&1 &
+          # Bị treo thì sau 9 phút ghi lại app đang kẹt ở đâu.
+          (sleep 540; sample EGovNotify 3 -file sample.txt) > /dev/null 2>&1 &
           id=$(xcrun simctl list devices available -j | python3 -c "import json,sys; print([d['udid'] for k,v in json.load(sys.stdin)['devices'].items() if 'iOS-27' in k for d in v if d['name'].startswith('iPhone') and 'Pro Max' in d['name']][0])")
           echo "SIM=$id" >> "$GITHUB_ENV"
           xcodebuild test -project EGovNotify.xcodeproj -scheme EGovNotify \
             -destination "id=$id" -derivedDataPath build CODE_SIGNING_ALLOWED=NO \
+            -only-testing:EGovNotifyTests/${{ matrix.suite }} \
             > test.log 2>&1 && ok=1 || ok=0
           grep -E 'warning:|Test Case|Executed|TEST' test.log || true
           # Lỗi có thể dài nhiều dòng: in cả phần sau.
@@ -71,8 +77,22 @@ jobs:
           grep -E "Test Case|error:|BUILD|Testing" test.log | tail -60 || true
           tail -30 test.log
           head -150 sample.txt || true
+
+  screenshots:
+    runs-on: xcode-27
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - run: xcodebuild -version && brew install xcodegen
+      - run: xcodegen generate
+      - name: Build for simulator
+        run: |
+          id=$(xcrun simctl list devices available -j | python3 -c "import json,sys; print([d['udid'] for k,v in json.load(sys.stdin)['devices'].items() if 'iOS-27' in k for d in v if d['name'].startswith('iPhone') and 'Pro Max' in d['name']][0])")
+          echo "SIM=$id" >> "$GITHUB_ENV"
+          xcrun simctl boot "$id"
+          xcodebuild build -project EGovNotify.xcodeproj -scheme EGovNotify -configuration Debug \
+            -destination "id=$id" -derivedDataPath build CODE_SIGNING_ALLOWED=NO > build.log 2>&1 || { tail -60 build.log; exit 1; }
       - name: Screenshots (dữ liệu bịa)
-        if: always()
         timeout-minutes: 12
         run: |
           xcrun simctl bootstatus "$SIM" -b
