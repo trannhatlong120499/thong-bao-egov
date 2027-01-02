@@ -318,6 +318,7 @@ struct DocumentsScreen: View {
                                 .padding(.vertical, 6).padding(.horizontal, 2)
                             }
                         }
+                        .showsGlassShadow()
                         if list.loadingAll {
                             LoadingBar(loaded: list.loaded, total: list.total, remaining: list.remaining)
                         } else {

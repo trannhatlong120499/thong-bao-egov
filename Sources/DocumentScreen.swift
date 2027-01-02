@@ -265,11 +265,14 @@ struct DocumentScreen: View {
                             .accessibilityAddTraits(i == model.selected ? .isSelected : [])
                         }
                     }
+                    // Khung gom kính ép hẹp các nút, làm tên tệp bị rút ngắn.
+                    .fixedSize(horizontal: true, vertical: false)
                     .padding(.horizontal)
                     .padding(.top, 2)
                     .padding(.bottom, 10)
                 }
             }
+            .showsGlassShadow()
         }
         if !full { Divider() }
         if let error = model.error {

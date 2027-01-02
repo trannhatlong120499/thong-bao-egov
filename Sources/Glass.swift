@@ -29,6 +29,11 @@ extension View {
         }
     }
 
+    /// Hàng nút cuộn ngang: không cắt bóng của kính ở mép khung cuộn.
+    @ViewBuilder func showsGlassShadow() -> some View {
+        if #available(iOS 17.0, *) { scrollClipDisabled() } else { self }
+    }
+
     /// Mảnh nổi trên nội dung: số trang, nút thoát toàn màn hình.
     @ViewBuilder func glassFloat<S: Shape>(in shape: S, interactive: Bool = false) -> some View {
         if #available(iOS 26.0, *) {

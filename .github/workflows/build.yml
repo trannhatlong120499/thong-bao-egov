@@ -64,6 +64,7 @@ jobs:
           (sleep 540; sample EGovNotify 3 -file sample.txt) > /dev/null 2>&1 &
           id=$(xcrun simctl list devices available -j | python3 -c "import json,sys; print([d['udid'] for k,v in json.load(sys.stdin)['devices'].items() if 'iOS-27' in k for d in v if d['name'].startswith('iPhone') and 'Pro Max' in d['name']][0])")
           echo "SIM=$id" >> "$GITHUB_ENV"
+          xcrun simctl bootstatus "$id" -b | tail -1
           xcodebuild test -project EGovNotify.xcodeproj -scheme EGovNotify \
             -destination "id=$id" -derivedDataPath build CODE_SIGNING_ALLOWED=NO \
             -only-testing:EGovNotifyTests/${{ matrix.suite }} \
@@ -89,13 +90,15 @@ jobs:
         run: |
           id=$(xcrun simctl list devices available -j | python3 -c "import json,sys; print([d['udid'] for k,v in json.load(sys.stdin)['devices'].items() if 'iOS-27' in k for d in v if d['name'].startswith('iPhone') and 'Pro Max' in d['name']][0])")
           echo "SIM=$id" >> "$GITHUB_ENV"
-          xcrun simctl boot "$id"
+          # Khởi động xong mới build: làm cùng lúc thì máy quá tải và treo.
+          xcrun simctl bootstatus "$id" -b | tail -1
           xcodebuild build -project EGovNotify.xcodeproj -scheme EGovNotify -configuration Debug \
             -destination "id=$id" -derivedDataPath build CODE_SIGNING_ALLOWED=NO > build.log 2>&1 || { tail -60 build.log; exit 1; }
       - name: Screenshots (dữ liệu bịa)
         timeout-minutes: 12
         run: |
-          xcrun simctl bootstatus "$SIM" -b
+          # Mỗi lệnh có hạn giờ, một ảnh lỗi không làm mất các ảnh còn lại.
+          xcrun() { perl -e 'alarm shift; exec @ARGV' 60 /usr/bin/xcrun "$@" || { echo "LỖI: $*"; touch failed; }; }
           xcrun simctl install "$SIM" build/Build/Products/Debug-iphonesimulator/EGovNotify.app
           mkdir shots
           for tab in docIn docOut meeting; do
@@ -132,3 +135,4 @@ jobs:
         with:
           name: screenshots
           path: shots
+      - run: test ! -e failed
