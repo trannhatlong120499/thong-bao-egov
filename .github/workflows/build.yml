@@ -52,8 +52,11 @@ jobs:
       - run: xcodebuild -version && brew install xcodegen
       - run: xcodegen generate
       - name: Test
+        timeout-minutes: 15
         run: |
           set -o pipefail
+          # Bị treo thì sau 10 phút ghi lại app đang kẹt ở đâu.
+          (sleep 600; sample EGovNotify 3 -file sample.txt) > /dev/null 2>&1 &
           id=$(xcrun simctl list devices available -j | python3 -c "import json,sys; print([d['udid'] for k,v in json.load(sys.stdin)['devices'].items() if 'iOS-27' in k for d in v if d['name'].startswith('iPhone') and 'Pro Max' in d['name']][0])")
           echo "SIM=$id" >> "$GITHUB_ENV"
           xcodebuild test -project EGovNotify.xcodeproj -scheme EGovNotify \
@@ -62,7 +65,15 @@ jobs:
           grep -E 'warning:|Test Case|Executed|TEST' test.log || true
           # Lỗi có thể dài nhiều dòng: in cả phần sau.
           [ $ok = 1 ] || { grep -A25 'error:' test.log | head -200; tail -40 test.log; exit 1; }
+      - name: Test log
+        if: failure() || cancelled()
+        run: |
+          grep -E "Test Case|error:|BUILD|Testing" test.log | tail -60 || true
+          tail -30 test.log
+          head -150 sample.txt || true
       - name: Screenshots (dữ liệu bịa)
+        if: always()
+        timeout-minutes: 12
         run: |
           xcrun simctl bootstatus "$SIM" -b
           xcrun simctl install "$SIM" build/Build/Products/Debug-iphonesimulator/EGovNotify.app
@@ -97,6 +108,7 @@ jobs:
           sleep 6
           xcrun simctl io "$SIM" screenshot shots/dark.png
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: screenshots
           path: shots
