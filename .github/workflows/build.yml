@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   ipa:
-    runs-on: xcode-27
+    runs-on: macos-26
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -50,7 +50,7 @@ jobs:
       fail-fast: false
       matrix:
         suite: [LogicTests, ReaderTests]
-    runs-on: xcode-27
+    runs-on: macos-26
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
@@ -62,7 +62,7 @@ jobs:
           set -o pipefail
           # Bị treo thì sau 9 phút ghi lại app đang kẹt ở đâu.
           (sleep 540; sample EGovNotify 3 -file sample.txt) > /dev/null 2>&1 &
-          id=$(xcrun simctl list devices available -j | python3 -c "import json,sys; print([d['udid'] for k,v in json.load(sys.stdin)['devices'].items() if 'iOS-27' in k for d in v if d['name'].startswith('iPhone') and 'Pro Max' in d['name']][0])")
+          id=$(xcrun simctl list devices available -j | python3 -c "import json,sys; print([d['udid'] for k,v in json.load(sys.stdin)['devices'].items() if 'iOS' in k for d in v if d['name'].startswith('iPhone') and 'Pro Max' in d['name']][-1])")
           echo "SIM=$id" >> "$GITHUB_ENV"
           xcrun simctl bootstatus "$id" -b | tail -1
           xcodebuild test -project EGovNotify.xcodeproj -scheme EGovNotify \
@@ -80,7 +80,13 @@ jobs:
           head -150 sample.txt || true
 
   screenshots:
-    runs-on: xcode-27
+    # Máy xcode-27 của GitHub hay thiếu và chậm: chụp thêm được thì tốt, không thì thôi.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, xcode-27]
+    continue-on-error: ${{ matrix.os == 'xcode-27' }}
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
@@ -88,7 +94,7 @@ jobs:
       - run: xcodegen generate
       - name: Build for simulator
         run: |
-          id=$(xcrun simctl list devices available -j | python3 -c "import json,sys; print([d['udid'] for k,v in json.load(sys.stdin)['devices'].items() if 'iOS-27' in k for d in v if d['name'].startswith('iPhone') and 'Pro Max' in d['name']][0])")
+          id=$(xcrun simctl list devices available -j | python3 -c "import json,sys; print([d['udid'] for k,v in json.load(sys.stdin)['devices'].items() if 'iOS' in k for d in v if d['name'].startswith('iPhone') and 'Pro Max' in d['name']][-1])")
           echo "SIM=$id" >> "$GITHUB_ENV"
           # Khởi động xong mới build: làm cùng lúc thì máy quá tải và treo.
           xcrun simctl bootstatus "$id" -b | tail -1
@@ -98,9 +104,12 @@ jobs:
         timeout-minutes: 12
         run: |
           # Mỗi lệnh có hạn giờ, một ảnh lỗi không làm mất các ảnh còn lại.
-          xcrun() { perl -e 'alarm shift; exec @ARGV' 60 /usr/bin/xcrun "$@" || { echo "LỖI: $*"; touch failed; }; }
+          xcrun() { perl -e 'alarm shift; exec @ARGV' 90 /usr/bin/xcrun "$@" || { echo "LỖI: $*"; touch failed; }; }
           xcrun simctl install "$SIM" build/Build/Products/Debug-iphonesimulator/EGovNotify.app
           mkdir shots
+          # Lượt mở và chụp đầu tiên rất chậm nên làm nháp trước.
+          xcrun simctl launch "$SIM" com.canhan.thongbaoegov -demo; sleep 15
+          /usr/bin/xcrun simctl io "$SIM" screenshot nhap.png || true
           for tab in docIn docOut meeting; do
             xcrun simctl launch --terminate-running-process "$SIM" com.canhan.thongbaoegov -demo -tab $tab
             sleep 6
@@ -133,6 +142,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: screenshots
+          name: screenshots-${{ matrix.os }}
           path: shots
       - run: test ! -e failed
